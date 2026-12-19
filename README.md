@@ -38,6 +38,8 @@ just build                 # optional release build into dist/ via the Justfile
 
 Keys are context-aware: navigation is global, actions follow the focused pane.
 The status legend and `?` help change with the pane. `n` is reserved/unbound.
+Inside a form, `Tab`/`Down` and `Up` move between fields; a failed command keeps
+the form open and shows the error inside the dialog.
 
 Global:
 

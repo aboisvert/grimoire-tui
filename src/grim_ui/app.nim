@@ -42,7 +42,8 @@ proc renderCurrent() =
       of createItem: @[3]
       of editItem: @[2]
       else: @[]
-    drawForm(gTb, $gState.action, labels, bufs, gState.field, masked)
+    drawForm(gTb, $gState.action, labels, bufs, gState.field, masked,
+             gState.formError)
   of confirm:
     drawConfirm(gTb, gState.confirmMessage)
   of palette:
@@ -321,6 +322,7 @@ proc openForm(action: ActionKind, labels: seq[string], bufs: seq[string]) =
   gState.field = 0
   gState.labels = labels
   gState.bufs = bufs
+  gState.formError = ""
 
 proc openSecretForm(action: ActionKind) =
   openForm(action, @["Title", "Value"],
@@ -354,26 +356,34 @@ proc askDeleteVault() =
   gState.action = deleteVault
   gState.mode = confirm
 
+proc formFail(msg: string) =
+  gState.formError = msg
+  gState.status = "form error: " & msg
+
 proc submitForm() =
+  var ok = false
   let vid = currentVaultId()
   case gState.action
   of createSecret, editSecret:
     if gState.bufs[0].len == 0:
-      gState.status = "title required"
+      formFail("title required")
       return
     if vid.len == 0:
-      gState.status = "no vault selected"
+      formFail("no vault selected")
       return
     let verb = if gState.action == createSecret: "create" else: "edit"
     let r = execGrim(@["secret", verb, gState.bufs[0], "--vault", vid,
                        "--stdin"], gState.bufs[1])
     setStatus(r)
-    if r.ok:
+    ok = r.ok
+    if not r.ok:
+      formFail(cleanMessage(r))
+    else:
       loadItems()
       gState.status = gState.status & " (saved)"
   of createItem:
     if vid.len == 0 or gState.bufs[0].len == 0:
-      gState.status = "vault and title required"
+      formFail("vault and title required")
       return
     var fields = newJArray()
     fields.add(%*{"id": gState.bufs[2], "type": "CONCEALED",
@@ -383,18 +393,22 @@ proc submitForm() =
     let r = execGrim(@["item", "create", "-", "--format", "json",
                        "--vault", vid], tpl)
     setStatus(r)
-    if r.ok:
+    ok = r.ok
+    if not r.ok:
+      formFail(cleanMessage(r))
+    else:
       loadItems()
       gState.status = gState.status & " (item created)"
   of editItem:
     let it = selectedItem()
     if it.id.len == 0 or vid.len == 0:
-      gState.status = "select an item first"
+      formFail("select an item first")
       return
     let (dr, _) = execJson(@["item", "get", it.id, "--vault", vid,
                              "--format", "json", "--reveal"])
     if not dr.ok:
       setStatus(dr)
+      formFail(cleanMessage(dr))
       return
     var node = parseJson(dr.stdout)
     node["title"] = %gState.bufs[0]
@@ -406,12 +420,15 @@ proc submitForm() =
     let r = execGrim(@["item", "edit", it.id, "--vault", vid,
                        "--format", "json"], $node)
     setStatus(r)
-    if r.ok:
+    ok = r.ok
+    if not r.ok:
+      formFail(cleanMessage(r))
+    else:
       loadItems()
       gState.status = gState.status & " (item updated)"
   of createVault:
     if gState.bufs[0].len == 0:
-      gState.status = "vault id required"
+      formFail("vault id required")
       return
     var args = @["vault", "create", gState.bufs[0], "--format", "json"]
     if gState.bufs[1].len > 0:
@@ -433,13 +450,16 @@ proc submitForm() =
       activeGrimHome = savedHome
       applyActiveGrimHome()
     setStatus(r)
-    if r.ok:
+    ok = r.ok
+    if not r.ok:
+      formFail(cleanMessage(r))
+    else:
       loadVaults()
       gState.status = gState.status & " (vault created in " &
                       (if location == 2: "current dir" else: "HOME/GRIM_HOME") & ")"
   of editVault:
     if gState.bufs[0].len == 0:
-      gState.status = "vault id required"
+      formFail("vault id required")
       return
     var args = @["vault", "edit", gState.bufs[0]]
     if gState.bufs[1].len > 0:
@@ -453,19 +473,25 @@ proc submitForm() =
       args.add gState.bufs[3]
     let r = execGrim(args)
     setStatus(r)
-    if r.ok:
+    ok = r.ok
+    if not r.ok:
+      formFail(cleanMessage(r))
+    else:
       loadVaults()
       gState.status = gState.status & " (vault updated)"
   of rotateSecret:
     if gState.bufs[0].len == 0 or vid.len == 0:
-      gState.status = "secret id and vault required"
+      formFail("secret id and vault required")
       return
     let r = execGrim(@["vault", "rotate-secret", gState.bufs[0],
                        "--vault", vid, "--stdin"], gState.bufs[1])
     setStatus(r)
+    ok = r.ok
+    if not r.ok:
+      formFail(cleanMessage(r))
   of serviceAccount:
     if gState.bufs[0].len == 0 or gState.bufs[1].len == 0:
-      gState.status = "name and grant required"
+      formFail("name and grant required")
       return
     var args = @["service-account", "create", gState.bufs[0],
                  "--vault", gState.bufs[1], "--raw"]
@@ -473,6 +499,7 @@ proc submitForm() =
       args.add "--expires-in"
       args.add gState.bufs[2]
     let r = execGrim(args)
+    ok = r.ok
     if r.ok:
       if copyToClipboard(r.stdout.strip()):
         gState.status = "token created and copied"
@@ -480,22 +507,29 @@ proc submitForm() =
         gState.status = "token created; no clipboard tool available"
     else:
       setStatus(r)
+      formFail(cleanMessage(r))
   of runCommand:
     let words = gState.bufs[0].splitWhitespace()
     if words.len == 0:
-      gState.status = "command required"
+      formFail("command required")
       return
     var args = @["run", "--"]
     for word in words:
       args.add word
     let r = execGrim(args, inheritStreams = true)
+    ok = r.code >= 0
     gState.status = "child exit: " & $r.code
+    if not ok:
+      formFail(cleanMessage(r))
   else:
     discard
-  # Zero every form buffer: values and tokens must not linger in memory.
-  for i in 0 ..< gState.bufs.len:
-    gState.bufs[i] = ""
-  gState.mode = browse
+  if ok:
+    # Zero every form buffer: values and tokens must not linger in memory.
+    for i in 0 ..< gState.bufs.len:
+      gState.bufs[i] = ""
+    gState.formError = ""
+    gState.mode = browse
+  # On failure the form stays open with the error shown inside it.
 
 proc askDeleteSecret() =
   let title = selectedSecretTitle()
@@ -698,9 +732,12 @@ proc run*() =
           gState.bufs[i] = ""
         if gState.vaults.len == 0:
           gState.status = "no vaults — press c in VAULTS to create one"
-      of Key.Tab:
+      of Key.Tab, Key.Down:
         if gState.bufs.len > 0:
           gState.field = (gState.field + 1) mod gState.bufs.len
+      of Key.Up:
+        if gState.bufs.len > 0:
+          gState.field = (gState.field - 1 + gState.bufs.len) mod gState.bufs.len
       of Key.Enter:
         submitForm()
       of Key.Backspace:

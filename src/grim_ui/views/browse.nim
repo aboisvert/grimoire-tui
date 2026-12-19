@@ -26,6 +26,7 @@ type
     bufs*: seq[string]
     labels*: seq[string]
     field*: int
+    formError*: string
     confirmMessage*: string
     status*: string
 

@@ -8,6 +8,10 @@ case "$1 $2" in
     echo "{\"id\":\"$3\",\"name\":\"Vault $3\",\"description\":\"desc\",\"gpg_recipient\":\"ABC\",\"created\":\"2026-01-01\",\"updated\":\"2026-01-02\",\"secret\":\"s1\"}"
     ;;
   "vault create")
+    if [ "${FAKE_GRIM_FAIL:-0}" = "1" ]; then
+      echo 'grim: test create failure' >&2
+      exit 1
+    fi
     # Record which grim home the TUI selected for this creation.
     if [ -n "${FAKE_GRIM_LOG:-}" ]; then
       echo "create ${3:-?} GRIM_HOME=${GRIM_HOME:-<unset>}" >> "$FAKE_GRIM_LOG"

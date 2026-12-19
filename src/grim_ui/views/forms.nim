@@ -13,7 +13,7 @@ type
     serviceAccount, runCommand
 
 proc drawModal*(tb: var TerminalBuffer, title: string,
-                lines: seq[string]) =
+                lines: seq[string], error = "") =
   let w = terminalWidth()
   let h = terminalHeight()
   let boxW = min(78, max(20, w - 4))
@@ -30,18 +30,22 @@ proc drawModal*(tb: var TerminalBuffer, title: string,
     if row < boxH - 2:
       tb.write(x + 1, y + 1 + row, clipped(line, boxW - 2))
     inc row
+  if error.len > 0 and row < boxH - 1:
+    tb.setForegroundColor(fgRed, bright = true)
+    tb.write(x + 1, y + 1 + row, clipped("Error: " & error, boxW - 2))
+    tb.setForegroundColor(fgNone)
   tb.setBackgroundColor(bgNone)
 
 proc drawForm*(tb: var TerminalBuffer, title: string,
                labels: seq[string], bufs: seq[string],
-               field: int, masked: seq[int]) =
+               field: int, masked: seq[int], error = "") =
   var lines: seq[string] = @[]
   for i, label in labels:
     let shown = if i in masked: repeat("*", bufs[i].len) else: bufs[i]
     lines.add (if i == field: "> " else: "  ") & label & ":  " & shown
   lines.add ""
-  lines.add "Tab field · Enter submit · Esc cancel"
-  drawModal(tb, title, lines)
+  lines.add "Tab/Up/Down field · Enter submit · Esc cancel"
+  drawModal(tb, title, lines, error)
 
 proc drawConfirm*(tb: var TerminalBuffer, message: string) =
   drawModal(tb, "Confirm", @[message, "", "y / Enter confirm · n / Esc cancel"])
