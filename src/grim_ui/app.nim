@@ -41,15 +41,13 @@ proc renderCurrent() =
       of createItem: @[3]
       of editItem: @[2]
       else: @[]
-    drawForm(gTb, $gState.action, labels, bufs, gState.field, masked,
-             gState.formError)
+    drawForm(gTb, formActionTitle(gState.action), labels, bufs, gState.field,
+             masked,
+             gState.formError, gState.buttonFocus)
   of recipientPicker:
-    var lines: seq[string] = @[]
-    for k in gState.recipients:
-      lines.add k.uid & " — " & k.fingerprint
-    drawRecipientPicker(gTb, lines, gState.recipientIndex)
+    drawRecipientPicker(gTb, gState.recipients, gState.recipientIndex)
   of confirm:
-    drawConfirm(gTb, gState.confirmMessage)
+    drawConfirm(gTb, gState.confirmMessage, gState.buttonFocus)
   of palette:
     drawPalette(gTb, gState.bufs[0])
   of help:
@@ -94,7 +92,7 @@ proc loadDetail(doReveal: bool) =
   var args = @["item", "get", it.id, "--vault", vid, "--format", "json"]
   if doReveal:
     args.add "--reveal"
-  let (r, node) = execJson(args)
+  let (r, node) = execJson(args, suspend = doReveal)
   if not r.ok:
     setStatus(r)
     return
@@ -103,36 +101,88 @@ proc loadDetail(doReveal: bool) =
   gState.revealUntil = if doReveal: epochTime() + 10.0 else: 0
   setStatus(r)
 
+proc ensureVaultSelection() =
+  if gState.vaults.len == 0:
+    gState.selectedVault = -1
+  elif gState.vaults.len == 1:
+    gState.selectedVault = 0
+  elif gState.selectedVault < 0 or gState.selectedVault >= gState.vaults.len:
+    gState.selectedVault = 0
+
+proc ensureDetailLoaded(doReveal = false)
+proc ensureItemSelection() =
+  if gState.items.len == 0:
+    gState.selectedItem = -1
+    return
+  if gState.selectedItem < 0 or gState.selectedItem >= gState.items.len:
+    gState.selectedItem = 0
+  if gState.selectedItem >= 0:
+    ensureDetailLoaded()
+
+proc markItemsStale() =
+  gState.items = @[]
+  gState.itemsVaultId = ""
+  gState.selectedItem = -1
+  clearReveal()
+
 proc loadItems() =
   gState.items = @[]
   clearReveal()
+  gState.itemsVaultId = ""
   if gState.selectedVault < 0 or gState.selectedVault >= gState.vaults.len:
     return
   let vid = gState.vaults[gState.selectedVault].id
   let (r, node) = execJson(@["item", "list", "--format", "json",
-                            "--vault", vid])
+                            "--vault", vid], suspend = false)
   if not r.ok:
     setStatus(r)
     return
   gState.items = parseItemList(node)
+  gState.itemsVaultId = vid
   setStatus(r)
+  ensureItemSelection()
+
+proc ensureItemsForVault() =
+  let vid = currentVaultId()
+  if vid.len == 0:
+    markItemsStale()
+    return
+  if gState.itemsVaultId != vid:
+    loadItems()
+  else:
+    ensureItemSelection()
+
+proc ensureDetailLoaded(doReveal = false) =
+  if gState.selectedItem < 0 or gState.selectedItem >= gState.items.len:
+    clearReveal()
+    return
+  let it = gState.items[gState.selectedItem]
+  if not doReveal and gState.detail.id == it.id:
+    return
+  loadDetail(doReveal)
+
+proc itemSelectionChanged() =
+  clearReveal()
 
 proc loadVaults() =
   gState.defaultVault = defaultVault()
-  let (r, node) = execJson(@["vault", "list", "--format", "json"])
+  let (r, node) = execJson(@["vault", "list", "--format", "json"],
+                           suspend = false)
   gDiscoveryOk = r.ok
   if not r.ok:
     setStatus(r)
     return
   gState.vaults = @[]
   for id in parseVaultList(node):
-    let (gr, gn) = execJson(@["vault", "get", id, "--format", "json"])
+    let (gr, gn) = execJson(@["vault", "get", id, "--format", "json"],
+                            suspend = false)
     var v = parseVaultGet(gn, id)
     if not gr.ok:
       v.name = id
       setStatus(gr)
     gState.vaults.add v
   setStatus(r)
+  ensureVaultSelection()
   if gState.vaults.len > 0:
     loadItems()
 
@@ -180,6 +230,11 @@ proc cyclePane(backwards: bool) =
     of vaultPane: itemPane
     of itemPane: detailPane
     of detailPane: vaultPane
+  if gState.activePane == itemPane:
+    ensureItemsForVault()
+  elif gState.activePane == detailPane:
+    ensureItemsForVault()
+    ensureDetailLoaded()
 
 proc applyMouse(x, y: int, scroll, scrollUp, leftClick: bool) =
   let pr = paneRects(gWidth, gHeight)
@@ -189,11 +244,14 @@ proc applyMouse(x, y: int, scroll, scrollUp, leftClick: bool) =
     case gState.activePane
     of vaultPane:
       gState.selectedVault = stepVisible(gState.selectedVault, dir, visibleVaults())
-      gState.selectedItem = -1
-      loadItems()
-    of itemPane, detailPane:
+      markItemsStale()
+    of itemPane:
       gState.selectedItem = stepVisible(gState.selectedItem, dir, visibleItems())
-      loadDetail(false)
+      itemSelectionChanged()
+    of detailPane:
+      gState.selectedItem = stepVisible(gState.selectedItem, dir, visibleItems())
+      itemSelectionChanged()
+      ensureDetailLoaded()
     return
   if not leftClick:
     return
@@ -204,16 +262,18 @@ proc applyMouse(x, y: int, scroll, scrollUp, leftClick: bool) =
     if idx >= 0 and idx < vis.len:
       clearReveal()
       gState.selectedVault = vis[idx]
-      gState.selectedItem = -1
-      loadItems()
+      markItemsStale()
   elif y >= pr.items.y and y <= pr.items.y2:
     gState.activePane = itemPane
+    ensureItemsForVault()
     let idx = y - pr.items.y - 1
     let vis = visibleItems()
     if idx >= 0 and idx < vis.len:
       clearReveal()
       gState.selectedItem = vis[idx]
-      loadDetail(false)
+      itemSelectionChanged()
+      if gState.activePane == detailPane:
+        ensureDetailLoaded()
   elif y >= pr.detail.y and y <= pr.detail.y2:
     gState.activePane = detailPane
 
@@ -320,13 +380,57 @@ proc selectedItem(): Item =
   else:
     Item()
 
+proc drainModalKeys() =
+  ## Drop key repeat when a modal opens (e.g. `d` must not dismiss confirm).
+  flushStdin()
+  while getKeyWithTimeout(0) != Key.None:
+    discard
+
 proc openForm(action: ActionKind, labels: seq[string], bufs: seq[string]) =
   gState.mode = form
   gState.action = action
   gState.field = 0
+  gState.buttonFocus = -1
   gState.labels = labels
   gState.bufs = bufs
   gState.formError = ""
+  drainModalKeys()
+
+proc cancelForm() =
+  gState.mode = browse
+  for i in 0 ..< gState.bufs.len:
+    gState.bufs[i] = ""
+  gState.formError = ""
+  gState.buttonFocus = -1
+  if gState.vaults.len == 0:
+    gState.status = "no vaults — press c in VAULTS to create one"
+
+proc formFocusDown() =
+  if gState.buttonFocus >= 0:
+    if gState.buttonFocus == 0:
+      gState.buttonFocus = 1
+    else:
+      gState.buttonFocus = -1
+      gState.field = 0
+  elif gState.bufs.len == 0:
+    gState.buttonFocus = 0
+  elif gState.field + 1 < gState.bufs.len:
+    inc gState.field
+  else:
+    gState.buttonFocus = 0
+
+proc formFocusUp() =
+  if gState.buttonFocus >= 0:
+    if gState.buttonFocus == 1:
+      gState.buttonFocus = 0
+    else:
+      gState.buttonFocus = -1
+      if gState.bufs.len > 0:
+        gState.field = gState.bufs.len - 1
+  elif gState.field > 0:
+    dec gState.field
+  else:
+    gState.buttonFocus = 1
 
 proc openSecretForm(action: ActionKind) =
   openForm(action, @["Title", "Value"],
@@ -371,7 +475,9 @@ proc askDeleteVault() =
   gState.confirmMessage = "Delete vault " &
     gState.vaults[gState.selectedVault].id & " and all its items?"
   gState.action = deleteVault
+  gState.buttonFocus = 0
   gState.mode = confirm
+  drainModalKeys()
 
 proc formFail(msg: string) =
   gState.formError = msg
@@ -559,7 +665,9 @@ proc askDeleteSecret() =
     return
   gState.confirmMessage = "Delete secret " & title & "?"
   gState.action = deleteSecret
+  gState.buttonFocus = 0
   gState.mode = confirm
+  drainModalKeys()
 
 proc runConfirmed() =
   if gState.action == deleteVault:
@@ -627,10 +735,10 @@ proc runPalette() =
       openVaultEditForm()
     elif parts.len > 1 and parts[1] == "delete":
       askDeleteVault()
-    elif parts.len > 1 and parts[1] == "rotate":
+    elif parts.len > 1 and (parts[1] == "re-encrypt" or parts[1] == "rotate"):
       openVaultRotateForm()
     else:
-      gState.status = "usage: vault create|edit|delete|rotate"
+      gState.status = "usage: vault create|edit|delete|re-encrypt"
   of "service", "service-account":
     openForm(serviceAccount, @["Name", "Grant (vault:caps)", "Expires in"],
              @["", currentVaultId() & ":read_items", ""])
@@ -669,7 +777,8 @@ proc runPalette() =
     if r.ok:
       gState.status = "injected to " & args[^1]
   of "account":
-    let (r, node) = execJson(@["account", "list", "--format", "json"])
+    let (r, node) = execJson(@["account", "list", "--format", "json"],
+                             suspend = false)
     if r.ok:
       gState.status = "account: " & node.getS("name") & " (" &
                       node.getS("id") & ")"
@@ -682,7 +791,7 @@ proc run*() =
   setupGpgTty()
   applyActiveGrimHome()
   setControlCHook(ctrlCHook)
-  illwillInit(fullscreen = true, mouse = true)
+  illwillInit(fullscreen = true, mouse = mouseCaptureEnabled())
   hideCursor()
   gIllwillActive = true
   let initialSize = termSize()
@@ -693,7 +802,7 @@ proc run*() =
 
   gState = BrowseState(selectedVault: 0, selectedItem: -1,
                        activePane: vaultPane, refScheme: grimRef,
-                       mode: browse, action: none, field: 0,
+                       mode: browse, action: none, field: 0, buttonFocus: -1,
                        bufs: @[""], labels: @[])
   loadVaults()
   if gDiscoveryOk and gState.vaults.len == 0:
@@ -719,7 +828,8 @@ proc run*() =
     let key = getKeyWithTimeout(60)
 
     when defined(posix):
-      if not textEntryActive and consumeSgrMouse(key):
+      if mouseCaptureEnabled() and not textEntryActive and
+          consumeSgrMouse(key):
         continue
 
     if gState.mode == help:
@@ -771,27 +881,33 @@ proc run*() =
     if gState.mode == form:
       case key
       of Key.Escape:
-        gState.mode = browse
-        for i in 0 ..< gState.bufs.len:
-          gState.bufs[i] = ""
-        if gState.vaults.len == 0:
-          gState.status = "no vaults — press c in VAULTS to create one"
+        cancelForm()
       of Key.Tab, Key.Down:
-        if gState.bufs.len > 0:
-          gState.field = (gState.field + 1) mod gState.bufs.len
+        formFocusDown()
       of Key.Up:
-        if gState.bufs.len > 0:
-          gState.field = (gState.field - 1 + gState.bufs.len) mod gState.bufs.len
+        formFocusUp()
+      of Key.Left:
+        if gState.buttonFocus >= 0:
+          gState.buttonFocus = 0
+      of Key.Right:
+        if gState.buttonFocus >= 0:
+          gState.buttonFocus = 1
       of Key.Enter:
-        if gState.action == createVault and gState.field == 1:
+        if gState.buttonFocus == 0:
+          submitForm()
+        elif gState.buttonFocus == 1:
+          cancelForm()
+        elif gState.action == createVault and gState.field == 1:
           gState.mode = recipientPicker
         else:
-          submitForm()
+          formFocusDown()
       of Key.Backspace:
-        if gState.field < gState.bufs.len and gState.bufs[gState.field].len > 0:
+        if gState.buttonFocus == -1 and gState.field < gState.bufs.len and
+            gState.bufs[gState.field].len > 0:
           gState.bufs[gState.field].setLen(gState.bufs[gState.field].len - 1)
       else:
-        if ord(key) >= 32 and ord(key) <= 126 and gState.field < gState.bufs.len:
+        if gState.buttonFocus == -1 and ord(key) >= 32 and ord(key) <= 126 and
+            gState.field < gState.bufs.len:
           if gState.action == createVault and gState.field == 3:
             # Location is a single-choice field: typing replaces the default.
             gState.bufs[3] = $char(ord(key))
@@ -803,11 +919,26 @@ proc run*() =
 
     if gState.mode == confirm:
       case key
-      of Key.Y, Key.Enter:
+      of Key.Up, Key.Left:
+        gState.buttonFocus = 0
+      of Key.Down, Key.Right:
+        gState.buttonFocus = 1
+      of Key.Enter:
+        if gState.buttonFocus == 0:
+          runConfirmed()
+        else:
+          gState.mode = browse
+          gState.action = none
+      of Key.Y:
         runConfirmed()
-      else:
+      of Key.Escape, Key.N:
         gState.mode = browse
         gState.action = none
+      of Key.D:
+        ## Same physical key as delete (`d`); ignore repeat after opening confirm.
+        discard
+      else:
+        discard
       continue
 
     if gState.filterMode:
@@ -833,45 +964,57 @@ proc run*() =
       case gState.activePane
       of vaultPane:
         gState.selectedVault = stepVisible(gState.selectedVault, 1, visibleVaults())
-        gState.selectedItem = -1
-        loadItems()
-      of itemPane, detailPane:
+        markItemsStale()
+      of itemPane:
         gState.selectedItem = stepVisible(gState.selectedItem, 1, visibleItems())
-        loadDetail(false)
+        itemSelectionChanged()
+      of detailPane:
+        gState.selectedItem = stepVisible(gState.selectedItem, 1, visibleItems())
+        itemSelectionChanged()
+        ensureDetailLoaded()
     of Key.K, Key.Up:
       clearReveal()
       case gState.activePane
       of vaultPane:
         gState.selectedVault = stepVisible(gState.selectedVault, -1, visibleVaults())
-        gState.selectedItem = -1
-        loadItems()
-      of itemPane, detailPane:
+        markItemsStale()
+      of itemPane:
         gState.selectedItem = stepVisible(gState.selectedItem, -1, visibleItems())
-        loadDetail(false)
+        itemSelectionChanged()
+      of detailPane:
+        gState.selectedItem = stepVisible(gState.selectedItem, -1, visibleItems())
+        itemSelectionChanged()
+        ensureDetailLoaded()
     of Key.G:
       clearReveal()
       case gState.activePane
       of vaultPane:
         gState.selectedVault = lastVisible(visibleVaults())
-        gState.selectedItem = -1
-        loadItems()
-      of itemPane, detailPane:
+        markItemsStale()
+      of itemPane:
         gState.selectedItem = lastVisible(visibleItems())
-        loadDetail(false)
+        itemSelectionChanged()
+      of detailPane:
+        gState.selectedItem = lastVisible(visibleItems())
+        itemSelectionChanged()
+        ensureDetailLoaded()
     of Key.Tab:
       cyclePane(false)
     of Key.Mouse:
-      handleMouse()
+      if mouseCaptureEnabled():
+        handleMouse()
     of Key.Enter:
       clearReveal()
       case gState.activePane
       of vaultPane:
         gState.activePane = itemPane
-        loadItems()
-      of itemPane, detailPane:
+        ensureItemsForVault()
+      of itemPane:
         if gState.selectedItem >= 0:
           gState.activePane = detailPane
-          loadDetail(false)
+          ensureDetailLoaded()
+      of detailPane:
+        discard
     of Key.Escape:
       if isShiftTab():
         cyclePane(true)

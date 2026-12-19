@@ -4,6 +4,7 @@ import illwill
 
 const
   TitleFg* = fgCyan
+  ActivePaneFg* = fgCyan
   HeaderFg* = fgYellow
   SelectedFg* = fgBlack
   SelectedBg* = bgWhite

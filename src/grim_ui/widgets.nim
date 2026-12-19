@@ -2,7 +2,7 @@
 
 import std/strutils
 import illwill
-import layout, model, theme
+import layout, model, theme, util
 
 proc clipped*(s: string, width: int): string =
   if width <= 0:
@@ -12,11 +12,21 @@ proc clipped*(s: string, width: int): string =
   else:
     s[0 ..< width]
 
-proc drawPane*(tb: var TerminalBuffer, r: Rect, title: string,
-               lines: seq[string], selected: int) =
+proc drawPaneFrame*(tb: var TerminalBuffer, r: Rect, active: bool) =
   if r.w < 3 or r.h < 3:
     return
-  tb.drawRect(r.x, r.y, r.x2, r.y2)
+  if active:
+    tb.setForegroundColor(ActivePaneFg, bright = true)
+    tb.drawRect(r.x, r.y, r.x2, r.y2, doubleStyle = true)
+  else:
+    tb.drawRect(r.x, r.y, r.x2, r.y2)
+  tb.setForegroundColor(fgNone)
+
+proc drawPane*(tb: var TerminalBuffer, r: Rect, title: string,
+               lines: seq[string], selected: int, active = false) =
+  if r.w < 3 or r.h < 3:
+    return
+  drawPaneFrame(tb, r, active)
   tb.setForegroundColor(HeaderFg, bright = true)
   tb.write(r.x + 1, r.y, " " & title & " ")
   tb.setForegroundColor(fgNone)
@@ -34,10 +44,10 @@ proc drawPane*(tb: var TerminalBuffer, r: Rect, title: string,
     inc row
 
 proc drawDetail*(tb: var TerminalBuffer, r: Rect, item: Item,
-                 reveal: bool) =
+                 reveal: bool, active = false) =
   if r.w < 3 or r.h < 3:
     return
-  tb.drawRect(r.x, r.y, r.x2, r.y2)
+  drawPaneFrame(tb, r, active)
   tb.setForegroundColor(HeaderFg, bright = true)
   tb.write(r.x + 1, r.y, " DETAIL ")
   tb.setForegroundColor(fgNone)
@@ -45,7 +55,16 @@ proc drawDetail*(tb: var TerminalBuffer, r: Rect, item: Item,
   var rows: seq[tuple[text: string, secret: bool]] = @[]
   rows.add ("Title: " & item.title, false)
   rows.add ("Vault: " & item.vaultName, false)
+  let vaultId =
+    if item.vaultId.len > 0: item.vaultId else: item.vaultName
+  let vpath = vaultDirPath(vaultId)
+  if vpath.len > 0:
+    rows.add ("Path: " & vpath, false)
   rows.add ("Category: " & item.category, false)
+  let vaultRef =
+    if item.vaultName.len > 0: item.vaultName else: item.vaultId
+  if vaultRef.len > 0 and item.title.len > 0:
+    rows.add ("ref: " & makeGrimRef(vaultRef, item.title), false)
   for f in item.fields:
     if f.concealed and not reveal:
       rows.add (f.label & ": •••••• [r]", true)

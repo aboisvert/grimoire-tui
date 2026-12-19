@@ -1,7 +1,8 @@
 ## Modal form, confirmation, palette, and help overlays.
 
-import std/strutils
+import std/[strutils, times]
 import illwill
+import ../recipients
 import ../widgets
 
 type
@@ -11,6 +12,11 @@ type
     none, createSecret, editSecret, deleteSecret,
     createItem, editItem, createVault, editVault, deleteVault, rotateSecret,
     serviceAccount, runCommand
+
+proc formActionTitle*(action: ActionKind): string =
+  case action
+  of rotateSecret: "Re-encrypt vault"
+  else: $action
 
 proc drawModal*(tb: var TerminalBuffer, title: string,
                 lines: seq[string], error = "") =
@@ -38,36 +44,44 @@ proc drawModal*(tb: var TerminalBuffer, title: string,
 
 proc drawForm*(tb: var TerminalBuffer, title: string,
                labels: seq[string], bufs: seq[string],
-               field: int, masked: seq[int], error = "") =
+               field: int, masked: seq[int], error = "", buttonFocus = -1) =
   var lines: seq[string] = @[]
   for i, label in labels:
     let shown = if i in masked: repeat("*", bufs[i].len) else: bufs[i]
-    lines.add (if i == field: "> " else: "  ") & label & ":  " & shown
+    let star = if buttonFocus == -1 and i == field: "> " else: "  "
+    lines.add star & label & ":  " & shown
   if title == "createVault" and field == 1:
-    lines.add "Enter open recipient list · type for custom"
+    lines.add "Enter opens recipient list · type for custom"
   lines.add ""
-  lines.add "Tab/Up/Down field · Enter submit · Esc cancel"
+  let okMark = if buttonFocus == 0: "> [OK]" else: "  [OK]"
+  let cancelMark = if buttonFocus == 1: "> [Cancel]" else: "  [Cancel]"
+  lines.add okMark & "    " & cancelMark
+  lines.add "Tab/Up/Down move · ←/→ on buttons · Enter activate · Esc cancel"
   drawModal(tb, title, lines, error)
 
-proc drawRecipientPicker*(tb: var TerminalBuffer, uidLines: seq[string],
+proc drawRecipientPicker*(tb: var TerminalBuffer, keys: seq[Recipient],
                           index: int) =
-  if uidLines.len == 0:
+  if keys.len == 0:
     drawModal(tb, "GPG recipients", @["no secret keys found", "",
                                        "Esc back to the form"])
     return
+  let now = epochTime()
   var lines: seq[string] = @[]
-  for i, line in uidLines:
-    lines.add (if i == index: "> " else: "  ") & line
+  for i, k in keys:
+    lines.add (if i == index: "> " else: "  ") & formatRecipientLine(k, now)
   lines.add ""
   lines.add "Up/Down move · Enter select · Esc cancel"
   drawModal(tb, "GPG recipients", lines)
 
-proc drawConfirm*(tb: var TerminalBuffer, message: string) =
-  drawModal(tb, "Confirm", @[message, "", "y / Enter confirm · n / Esc cancel"])
+proc drawConfirm*(tb: var TerminalBuffer, message: string, buttonFocus: int) =
+  let yes = if buttonFocus == 0: "> [Yes]" else: "  [Yes]"
+  let no = if buttonFocus == 1: "> [Cancel]" else: "  [Cancel]"
+  drawModal(tb, "Confirm", @[message, "", yes & "    " & no,
+                              "Up/Down/←/→ move · Enter activate · Esc cancel"])
 
 proc drawPalette*(tb: var TerminalBuffer, buffer: string) =
   drawModal(tb, "Command", @["> " & buffer & "_", "",
-    "e.g. item create · item edit · vault create · vault rotate",
+    "e.g. item create · vault create · vault re-encrypt",
     "service account · run <cmd> · account · help · q"])
 
 const GlobalHelpLines* = @[
@@ -85,7 +99,7 @@ const VaultHelpLines* = @[
   "e             edit vault",
   "d             delete vault (confirm)",
   "s             set default vault (grim vault use)",
-  "r             rotate vault secret",
+  "r             re-encrypt vault (new symmetric key; grim vault rotate-secret)",
   "Enter         open vault's items"]
 
 const ItemHelpLines* = @[

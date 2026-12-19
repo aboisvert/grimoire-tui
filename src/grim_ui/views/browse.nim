@@ -11,6 +11,7 @@ type
   BrowseState* = object
     vaults*: seq[Vault]
     items*: seq[Item]
+    itemsVaultId*: string
     selectedVault*: int
     selectedItem*: int
     activePane*: Pane
@@ -26,6 +27,7 @@ type
     bufs*: seq[string]
     labels*: seq[string]
     field*: int
+    buttonFocus*: int
     formError*: string
     recipients*: seq[Recipient]
     recipientIndex*: int
@@ -33,10 +35,22 @@ type
     confirmMessage*: string
     status*: string
 
+proc selectedVault(s: BrowseState): Vault =
+  if s.selectedVault >= 0 and s.selectedVault < s.vaults.len:
+    s.vaults[s.selectedVault]
+  else:
+    Vault()
+
+proc itemsLoadedForVault(s: BrowseState): bool =
+  if s.selectedVault < 0 or s.selectedVault >= s.vaults.len:
+    false
+  else:
+    s.itemsVaultId == s.vaults[s.selectedVault].id
+
 proc keyLegend(s: BrowseState): string =
   let nav = "j/k move · Tab pane · Enter/Esc open/back · / filter · : cmd · ? help · q quit"
   if s.activePane == vaultPane:
-    "VAULT: c new · e edit · d delete · s default · r rotate · " & nav
+    "VAULT: c new · e edit · d delete · s default · r re-encrypt · " & nav
   else:
     "ITEM: c new secret · C new item · e edit · d delete · r reveal · y ref · p copy · " & nav
 
@@ -71,24 +85,47 @@ proc renderBrowse*(tb: var TerminalBuffer, s: BrowseState) =
     let mark = if v.id == s.defaultVault: DefaultVaultMark & " " else: ""
     vaultLines.add mark & (if v.name.len > 0: v.name else: v.id)
   var itemLines: seq[string] = @[]
-  for i in itemIdx:
-    let it = s.items[i]
-    itemLines.add it.title & "  " & it.category
+  var itemTitle = "ITEMS"
+  var selItem = -1
+  if not itemsLoadedForVault(s):
+    itemTitle = "ITEMS (not loaded)"
+    itemLines = @["Tab here to load items", "for the selected vault"]
+  else:
+    itemTitle = "ITEMS (" & $itemIdx.len & ")"
+    for i in itemIdx:
+      let it = s.items[i]
+      itemLines.add it.title & "  " & it.category
+    selItem = itemIdx.find(s.selectedItem)
 
   let selVault = vaultIdx.find(s.selectedVault)
-  let selItem = itemIdx.find(s.selectedItem)
 
   let pr = paneRects(w, h)
   drawPane(tb, pr.vaults, "VAULTS (" & $vaultIdx.len & ")",
-           vaultLines, if s.activePane == vaultPane: selVault else: -1)
-  drawPane(tb, pr.items, "ITEMS (" & $itemIdx.len & ")",
-           itemLines, if s.activePane == itemPane: selItem else: -1)
+           vaultLines, selVault, s.activePane == vaultPane)
+  drawPane(tb, pr.items, itemTitle, itemLines, selItem,
+           s.activePane == itemPane)
 
   if s.detail.id.len > 0 or s.detail.title.len > 0:
-    drawDetail(tb, pr.detail, s.detail, s.reveal)
+    drawDetail(tb, pr.detail, s.detail, s.reveal, s.activePane == detailPane)
   else:
-    tb.drawRect(pr.detail.x, pr.detail.y, pr.detail.x2, pr.detail.y2)
-    tb.write(pr.detail.x + 1, pr.detail.y + 1, "Select an item")
+    drawPaneFrame(tb, pr.detail, s.activePane == detailPane)
+    let ir = innerRect(pr.detail)
+    var drow = 0
+    let v = selectedVault(s)
+    if v.id.len > 0:
+      let vlabel = if v.name.len > 0: v.name else: v.id
+      tb.write(ir.x, ir.y + drow, clipped("Vault: " & vlabel, ir.w))
+      inc drow
+      let vpath = vaultDirPath(v.id)
+      if vpath.len > 0:
+        tb.write(ir.x, ir.y + drow, clipped("Path: " & vpath, ir.w))
+        inc drow
+    if drow < ir.h:
+      let detailHint = if not itemsLoadedForVault(s):
+        "Tab to ITEMS to load secrets"
+      else:
+        "Select an item"
+      tb.write(ir.x, ir.y + drow, clipped(detailHint, ir.w))
 
   if s.filterMode:
     tb.setForegroundColor(HeaderFg, bright = true)

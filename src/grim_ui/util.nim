@@ -28,6 +28,15 @@ proc applyActiveGrimHome*() =
   else:
     delEnv("GRIM_HOME")
 
+proc mouseCaptureEnabled*(): bool =
+  ## When false (default), the terminal keeps normal drag-to-select/copy.
+  ## Set `GRIM_UI_MOUSE=1` for grim-ui click/scroll pane navigation.
+  case getEnv("GRIM_UI_MOUSE").strip().toLowerAscii()
+  of "1", "true", "yes", "on":
+    true
+  else:
+    false
+
 proc setMouseReporting*(enabled: bool) =
   ## Turn SGR mouse reports off while a text field owns the keyboard.
   ## illwill's POSIX parser consumes ESC [ < but drops the remaining bytes,
@@ -46,7 +55,12 @@ proc setTextEntry*(active: bool) =
   ## Update text-entry state and re-apply mouse reporting after any guard
   ## resume (illwillInit re-enables mouse reporting on its own).
   textEntryActive = active
-  setMouseReporting(not active)
+  setMouseReporting(mouseCaptureEnabled() and not active)
+
+proc flushStdin*() =
+  ## Discard bytes already queued on stdin (POSIX only).
+  when defined(posix):
+    discard tcFlush(cint(STDIN_FILENO), TCIFLUSH)
 
 proc parseVaultLocation*(s: string): int =
   ## h = HOME / GRIM_HOME, c = current directory (./.grimoire).
@@ -76,12 +90,12 @@ proc suspendTerminal*() =
 proc resumeTerminal*() =
   ## Re-take the terminal and force a full redraw (the alt screen is fresh).
   if gSuspended:
-    illwillInit(fullscreen = true, mouse = true)
+    illwillInit(fullscreen = true, mouse = mouseCaptureEnabled())
     hideCursor()
     gSuspended = false
     setDoubleBuffering(false)
     setDoubleBuffering(true)
-    setMouseReporting(not textEntryActive)
+    setMouseReporting(mouseCaptureEnabled() and not textEntryActive)
     afterResume()
 
 template withSuspendedTerminal*(body: untyped) =
@@ -145,6 +159,19 @@ proc grimHome*(): string =
       break
     dir = parent
   getHomeDir() / ".grimoire"
+
+proc grimHomeForDisplay*(): string =
+  ## Grim home grim-ui uses for spawned processes and on-disk path display.
+  if activeGrimHome.len > 0:
+    absolutePath(activeGrimHome)
+  else:
+    absolutePath(grimHome())
+
+proc vaultDirPath*(vaultId: string): string =
+  ## Absolute vault directory (`<GRIM_HOME>/<vault-id>` per grim's store).
+  if vaultId.len == 0:
+    return ""
+  absolutePath(grimHomeForDisplay() / vaultId)
 
 proc defaultVault*(): string =
   ## GRIM_VAULT override, else `default.vault` from config.properties.

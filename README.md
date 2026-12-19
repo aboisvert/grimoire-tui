@@ -38,8 +38,10 @@ just build                 # optional release build into dist/ via the Justfile
 
 Keys are context-aware: navigation is global, actions follow the focused pane.
 The status legend and `?` help change with the pane. `n` is reserved/unbound.
-Inside a form, `Tab`/`Down` and `Up` move between fields; a failed command keeps
-the form open and shows the error inside the dialog.
+Inside a form, `Tab`/`Down` and `Up` move across fields and the `[OK]` /
+`[Cancel]` buttons; only `Enter` on `[OK]` submits (a failed command keeps the
+form open and shows the error inside the dialog). Confirm dialogs use the same
+`[Yes]` / `[Cancel]` pattern (`Y` still accepts).
 
 Global:
 
@@ -62,7 +64,7 @@ VAULTS pane:
 | `e` | edit vault |
 | `d` | delete vault and its items (confirm → `--force`) |
 | `s` | set default vault (`grim vault use`) |
-| `r` | rotate vault secret |
+| `r` | re-encrypt vault (`grim vault rotate-secret`; new symmetric key for all items) |
 
 ITEMS / DETAIL panes (same item context):
 
@@ -78,7 +80,7 @@ ITEMS / DETAIL panes (same item context):
 
 Palette commands: `help`, `quit`, `filter`, `reveal`, `copy [value]`,
 `secret create|edit`, `item create|edit`,
-`vault create|edit|delete|rotate`, `service account`, `run <command>`,
+`vault create|edit|delete|re-encrypt`, `service account`, `run <command>`,
 `read <ref>`, `inject -i <file> -o <file>`, `account`.
 
 On first run, if grim reports no vaults, grim-ui opens the vault-create form
@@ -87,7 +89,8 @@ VAULTS pane to create one later.
 
 The `vault create` recipient field offers a pick list of secret GPG keys
 (read-only `gpg --list-secret-keys`): with that field focused, `Enter` opens the
-list, `Up`/`Down` move, and `Enter` selects the key's fingerprint. Typing in the
+list, `Up`/`Down` move, and `Enter` selects the key's fingerprint. Each row
+shows expiry (`expires YYYY-MM-DD`, `no expiry`, or `EXPIRED …`). Typing in the
 field still accepts a custom recipient (email/key id/fingerprint).
 
 `vault create` also asks for a **Location**: `h` (pre-selected) uses grim's
@@ -103,6 +106,23 @@ is active.
 Mouse: click a pane to select it and an item to open it; scroll moves the
 active list. Mouse reporting is suspended while a text field is open so pointer
 movement cannot insert escape-sequence fragments into the field.
+
+## Mouse and terminal copy
+
+grim-ui runs on the terminal **alternate screen**. By default it does **not**
+enable mouse reporting, so you can drag to select on-screen text and copy with
+your terminal as usual (keyboard navigation is always available).
+
+Click/scroll pane navigation is opt-in:
+
+```bash
+export GRIM_UI_MOUSE=1
+./grim-ui
+```
+
+With capture enabled, the app receives mouse events instead of the terminal. Many
+emulators still allow **Shift+drag** to select text; otherwise unset
+`GRIM_UI_MOUSE` to copy normally.
 
 ## Security model
 

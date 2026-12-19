@@ -10,3 +10,10 @@ test "vault location c means current dir (.grimoire)":
   check parseVaultLocation("c") == 2
   check parseVaultLocation("current") == 2
   check parseVaultLocation("2") == 2
+
+test "vault dir path is grim home plus vault id":
+  let saved = activeGrimHome
+  activeGrimHome = "/tmp/grim-ui-test-home"
+  check vaultDirPath("personal") == "/tmp/grim-ui-test-home/personal"
+  check vaultDirPath("") == ""
+  activeGrimHome = saved

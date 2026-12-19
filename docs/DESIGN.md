@@ -113,7 +113,7 @@ VAULTS pane (acts on the selected vault):
 | `e` | edit vault metadata / encryption |
 | `d` | delete vault and its items (in-app confirm → `--force`) |
 | `s` | set default vault (`grim vault use`) |
-| `r` | rotate vault secret |
+| `r` | re-encrypt vault (`grim vault rotate-secret`) |
 
 ITEMS and DETAIL panes (share one item context):
 
