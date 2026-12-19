@@ -18,3 +18,4 @@ task test, "Run tests":
   exec "nim c -r --hints:off --path:src tests/tfilter.nim"
   exec "nim c -r --hints:off --path:src tests/tintegration.nim"
   exec "nim c -r --hints:off --path:src tests/treferences.nim"
+  exec "nim c -r --hints:off --path:src tests/tvaultlocation.nim"

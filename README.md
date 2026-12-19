@@ -55,6 +55,11 @@ Palette commands: `help`, `quit`, `filter`, `reveal`, `copy [value]`,
 `secret create|edit`, `item create|edit`, `vault create|rotate`,
 `service account`, `run <command>`, `read <ref>`, `inject -i <file> -o <file>`,
 `account`.
+
+`vault create` also asks for a **Location**: leave blank or enter `1` for grim's
+normal resolution (`GRIM_HOME`, else nearest `.grimoire`, else `~/.grimoire`);
+enter `2` to create `./.grimoire` in the current directory and switch grim-ui to
+that home for subsequent operations.
 `run` splits the command on whitespace into an argv array (no shell parsing, no
 quoting support yet). `read` will not display or copy plaintext unless a reveal
 is active.

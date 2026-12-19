@@ -14,6 +14,24 @@ var gSuspended* = false
 var afterResume*: proc() = proc() = discard
   ## Full-redraw callback installed by app.nim.
 
+var initialGrimHome* = getEnv("GRIM_HOME")
+  ## GRIM_HOME as it was when the TUI started.
+var activeGrimHome* = initialGrimHome
+  ## Empty means grim's own resolution (nearest .grimoire, else ~/.grimoire).
+
+proc applyActiveGrimHome*() =
+  ## Make the selected grim home visible to every spawned grim process.
+  if activeGrimHome.len > 0:
+    putEnv("GRIM_HOME", activeGrimHome)
+  else:
+    delEnv("GRIM_HOME")
+
+proc parseVaultLocation*(s: string): int =
+  ## 1 = HOME / GRIM_HOME, 2 = current directory (./.grimoire).
+  case s.strip()
+  of "2", "local", "current", "current dir": 2
+  else: 1
+
 proc setupGpgTty*() =
   ## Point gpg-agent at this terminal when the caller did not set GPG_TTY.
   when defined(posix):

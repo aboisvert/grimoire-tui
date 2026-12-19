@@ -1,6 +1,6 @@
 ## Application state machine and main loop.
 
-import std/[times, json, strutils]
+import std/[times, json, strutils, os]
 import illwill
 import grimclient, layout, model, util
 import views/[browse, forms]
@@ -34,10 +34,11 @@ proc renderCurrent() =
   of form:
     let labels = if gState.labels.len > 0: gState.labels else: @["Value"]
     let bufs = if gState.bufs.len > 0: gState.bufs else: @[""]
-    let masked = if gState.action in {createSecret, editSecret, rotateSecret}: @[1]
-                 elif gState.action == createItem: @[3]
-                 elif gState.action == editItem: @[2]
-                 else: @[1]
+    let masked = case gState.action
+      of createSecret, editSecret, rotateSecret: @[1]
+      of createItem: @[3]
+      of editItem: @[2]
+      else: @[]
     drawForm(gTb, $gState.action, labels, bufs, gState.field, masked)
   of confirm:
     drawConfirm(gTb, gState.confirmMessage)
@@ -350,11 +351,23 @@ proc submitForm() =
     if gState.bufs[2].len > 0:
       args.add "--description"
       args.add gState.bufs[2]
+    let location = parseVaultLocation(gState.bufs[3])
+    let savedHome = activeGrimHome
+    if location == 2:
+      let localHome = getCurrentDir() / ".grimoire"
+      createDir(localHome)
+      setFilePermissions(localHome, {fpUserRead, fpUserWrite, fpUserExec})
+      activeGrimHome = localHome
+      applyActiveGrimHome()
     let r = execGrim(args)
+    if not r.ok:
+      activeGrimHome = savedHome
+      applyActiveGrimHome()
     setStatus(r)
     if r.ok:
       loadVaults()
-      gState.status = gState.status & " (vault created)"
+      gState.status = gState.status & " (vault created in " &
+                      (if location == 2: "current dir" else: "HOME/GRIM_HOME") & ")"
   of rotateSecret:
     if gState.bufs[0].len == 0 or vid.len == 0:
       gState.status = "secret id and vault required"
@@ -457,8 +470,10 @@ proc runPalette() =
       gState.status = "usage: item create|edit"
   of "vault":
     if parts.len > 1 and parts[1] == "create":
-      openForm(createVault, @["Vault id", "GPG recipient (optional)", "Description"],
-               @["", "", ""])
+      openForm(createVault,
+               @["Vault id", "GPG recipient (optional)", "Description",
+                 "Location (1=HOME/GRIM_HOME, 2=current dir)"],
+               @["", "", "", ""])
     elif parts.len > 1 and parts[1] == "rotate":
       openForm(rotateSecret, @["New secret id", "Value (blank = generate)"],
                @["", ""])
@@ -513,6 +528,7 @@ proc runPalette() =
 
 proc run*() =
   setupGpgTty()
+  applyActiveGrimHome()
   setControlCHook(ctrlCHook)
   illwillInit(fullscreen = true, mouse = true)
   hideCursor()
