@@ -51,11 +51,13 @@ build-linux version:
         --exclude nimcache \
         --exclude nimble.paths \
         ./ "$tmp/"
+    mkdir -p "$tmp/dist"
     docker_user=()
     if docker version 2>/dev/null | grep -q 'Podman Engine'; then
+        # Rootless Podman: explicit -u breaks bind-mount writes (Permission denied at link).
         docker_user=(--userns=keep-id)
     else
-        docker_user=(--userns=keep-id)
+        docker_user=(-u "$(id -u):$(id -g)")
     fi
     docker run --rm --platform linux/amd64 \
         -v "$tmp:/work" -w /work "${docker_user[@]}" \
