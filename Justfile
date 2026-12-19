@@ -129,7 +129,7 @@ release:
     just check-version
     just preflight "$v"
     nimble test
-    just build "$v"
+    just build
     just build-linux "$v"
     (
         cd dist
