@@ -11,7 +11,6 @@ var
   gWidth = 0
   gHeight = 0
   gDiscoveryOk = false
-  textEntryActive = false
   sigintRequested = false
   sgrBuf: seq[int] = @[]
 
@@ -330,9 +329,10 @@ proc openSecretForm(action: ActionKind) =
 
 proc openVaultCreateForm() =
   openForm(createVault,
-           @["Vault id", "GPG recipient (optional)", "Description",
-             "Location (1=HOME/GRIM_HOME, 2=current dir)"],
-           @["", "", "", ""])
+           @["Vault id", "GPG recipient (optional)",
+             "Description (applied after create)",
+             "Location (h=HOME/GRIM_HOME, c=current dir)"],
+           @["", "", "", "h"])
 
 proc openVaultEditForm() =
   var v = Vault()
@@ -434,9 +434,8 @@ proc submitForm() =
     if gState.bufs[1].len > 0:
       args.add "--gpg-recipient"
       args.add gState.bufs[1]
-    if gState.bufs[2].len > 0:
-      args.add "--description"
-      args.add gState.bufs[2]
+    # grim's `vault create --format json` mode has no --description flag;
+    # apply the description with a separate `vault edit` after creation.
     let location = parseVaultLocation(gState.bufs[3])
     let savedHome = activeGrimHome
     if location == 2:
@@ -454,6 +453,11 @@ proc submitForm() =
     if not r.ok:
       formFail(cleanMessage(r))
     else:
+      if gState.bufs[2].len > 0:
+        let er = execGrim(@["vault", "edit", gState.bufs[0],
+                            "--description", gState.bufs[2]])
+        if not er.ok:
+          setStatus(er)
       loadVaults()
       gState.status = gState.status & " (vault created in " &
                       (if location == 2: "current dir" else: "HOME/GRIM_HOME") & ")"
@@ -684,8 +688,7 @@ proc run*() =
       cleanExit()
     let inTextEntry = gState.mode in {form, palette, confirm} or gState.filterMode
     if inTextEntry != textEntryActive:
-      setMouseReporting(not inTextEntry)
-      textEntryActive = inTextEntry
+      setTextEntry(inTextEntry)
     if gState.reveal and epochTime() >= gState.revealUntil:
       clearReveal()
     let sz = termSize()
@@ -745,7 +748,11 @@ proc run*() =
           gState.bufs[gState.field].setLen(gState.bufs[gState.field].len - 1)
       else:
         if ord(key) >= 32 and ord(key) <= 126 and gState.field < gState.bufs.len:
-          gState.bufs[gState.field].add char(ord(key))
+          if gState.action == createVault and gState.field == 3:
+            # Location is a single-choice field: typing replaces the default.
+            gState.bufs[3] = $char(ord(key))
+          else:
+            gState.bufs[gState.field].add char(ord(key))
       continue
 
     if gState.mode == confirm:

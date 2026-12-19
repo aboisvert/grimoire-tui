@@ -85,10 +85,12 @@ On first run, if grim reports no vaults, grim-ui opens the vault-create form
 immediately. Cancelling it leaves a hint in the status bar; press `c` in the
 VAULTS pane to create one later.
 
-`vault create` also asks for a **Location**: leave blank or enter `1` for grim's
+`vault create` also asks for a **Location**: `h` (pre-selected) uses grim's
 normal resolution (`GRIM_HOME`, else nearest `.grimoire`, else `~/.grimoire`);
-enter `2` to create `./.grimoire` in the current directory and switch grim-ui to
-that home for subsequent operations.
+`c` creates `./.grimoire` in the current directory and switches grim-ui to that
+home for subsequent operations. Typing in the location field replaces the
+current choice. A description is applied with a follow-up `grim vault edit`,
+because `grim vault create --format json` has no `--description` flag.
 `run` splits the command on whitespace into an argv array (no shell parsing, no
 quoting support yet). `read` will not display or copy plaintext unless a reveal
 is active.

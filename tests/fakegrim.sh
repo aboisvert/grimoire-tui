@@ -18,6 +18,9 @@ case "$1 $2" in
     fi
     echo "{\"id\":\"${3:-v}\",\"name\":\"${3:-v}\"}"
     ;;
+  "vault edit")
+    exit 0
+    ;;
   "item list")
     echo '[{"id":"i1","title":"API key","category":"LOGIN","vault":{"id":"a","name":"Alpha"},"created_at":"2026-01-01","updated_at":"2026-01-02"}]'
     ;;

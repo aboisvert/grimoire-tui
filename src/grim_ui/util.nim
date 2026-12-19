@@ -9,6 +9,8 @@ when defined(posix):
 
 var gIllwillActive* = false
   ## Set by app.nim after illwillInit; tests leave it false (headless).
+var textEntryActive* = false
+  ## True while a form/palette/confirm/filter owns the keyboard.
 var gSuspended* = false
   ## True while grim owns the terminal. The Ctrl-C hook checks this.
 var afterResume*: proc() = proc() = discard
@@ -40,10 +42,17 @@ proc setMouseReporting*(enabled: bool) =
       # Discard mouse reports already queued before the field opened.
       discard tcFlush(cint(STDIN_FILENO), TCIFLUSH)
 
+proc setTextEntry*(active: bool) =
+  ## Update text-entry state and re-apply mouse reporting after any guard
+  ## resume (illwillInit re-enables mouse reporting on its own).
+  textEntryActive = active
+  setMouseReporting(not active)
+
 proc parseVaultLocation*(s: string): int =
-  ## 1 = HOME / GRIM_HOME, 2 = current directory (./.grimoire).
-  case s.strip()
-  of "2", "local", "current", "current dir": 2
+  ## h = HOME / GRIM_HOME, c = current directory (./.grimoire).
+  ## "2" is kept as a legacy alias; anything else means "h".
+  case s.strip().toLowerAscii()
+  of "c", "current", "local", "2": 2
   else: 1
 
 proc setupGpgTty*() =
@@ -72,6 +81,7 @@ proc resumeTerminal*() =
     gSuspended = false
     setDoubleBuffering(false)
     setDoubleBuffering(true)
+    setMouseReporting(not textEntryActive)
     afterResume()
 
 template withSuspendedTerminal*(body: untyped) =
