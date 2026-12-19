@@ -1,0 +1,118 @@
+## Terminal suspension guard (Option A), GPG_TTY setup, filtering, references,
+## clipboard, and read-only default-vault discovery.
+
+import std/[os, osproc, strutils, uri, streams]
+import illwill
+
+when defined(posix):
+  import posix, posix/termios
+
+var gIllwillActive* = false
+  ## Set by app.nim after illwillInit; tests leave it false (headless).
+var gSuspended* = false
+  ## True while grim owns the terminal. The Ctrl-C hook checks this.
+var afterResume*: proc() = proc() = discard
+  ## Full-redraw callback installed by app.nim.
+
+proc setupGpgTty*() =
+  ## Point gpg-agent at this terminal when the caller did not set GPG_TTY.
+  when defined(posix):
+    if getEnv("GPG_TTY").len == 0:
+      let name = ttyname(cint(STDIN_FILENO))
+      if name != nil:
+        putEnv("GPG_TTY", $name)
+
+proc suspendTerminal*() =
+  ## Hand the terminal back to grim/shell before a synchronous grim call.
+  if gIllwillActive and not gSuspended:
+    illwillDeinit()
+    gSuspended = true
+  flushFile(stdout)
+  when defined(posix):
+    # Drain keys typed just before suspension so pinentry gets a clean queue.
+    discard tcFlush(cint(STDIN_FILENO), TCIFLUSH)
+
+proc resumeTerminal*() =
+  ## Re-take the terminal and force a full redraw (the alt screen is fresh).
+  if gSuspended:
+    illwillInit(fullscreen = true, mouse = true)
+    hideCursor()
+    gSuspended = false
+    setDoubleBuffering(false)
+    setDoubleBuffering(true)
+    afterResume()
+
+template withSuspendedTerminal*(body: untyped) =
+  suspendTerminal()
+  try:
+    body
+  finally:
+    resumeTerminal()
+
+proc fuzzyMatch*(text, query: string): bool =
+  ## Simple case-insensitive subsequence match for the live filter bar.
+  if query.len == 0:
+    return true
+  var qi = 0
+  for c in text:
+    if qi < query.len and toLowerAscii(c) == toLowerAscii(query[qi]):
+      inc qi
+  qi == query.len
+
+type RefScheme* = enum
+  grimRef, opRef
+
+proc makeGrimRef*(vault, title: string): string =
+  ## grim:// is secret-title-scoped; /value addresses its single value field.
+  "grim://" & encodeUrl(vault, usePlus = false) & "/" &
+    encodeUrl(title, usePlus = false) & "/value"
+
+proc copyToClipboard*(text: string): bool =
+  ## Auto-detect wl-copy / xclip / pbcopy; never writes plaintext to disk.
+  let candidates: seq[tuple[cmd: string, args: seq[string]]] = @[
+    ("wl-copy", @[]),
+    ("xclip", @["-selection", "clipboard"]),
+    ("pbcopy", @[])]
+  for candidate in candidates:
+    let exe = findExe(candidate.cmd)
+    if exe.len == 0:
+      continue
+    try:
+      let p = startProcess(exe, args = candidate.args, options = {poUsePath})
+      p.inputStream.write(text)
+      p.inputStream.flush()
+      p.inputStream.close()
+      if p.waitForExit() == 0:
+        return true
+    except OSError:
+      discard
+  false
+
+proc grimHome*(): string =
+  ## Read-only mirror of grim's home resolution for the default-vault marker.
+  let fromEnv = getEnv("GRIM_HOME")
+  if fromEnv.len > 0:
+    return fromEnv
+  var dir = getCurrentDir()
+  while true:
+    let candidate = dir / ".grimoire"
+    if dirExists(candidate):
+      return candidate
+    let parent = dir.parentDir()
+    if parent.len == 0 or parent == dir:
+      break
+    dir = parent
+  getHomeDir() / ".grimoire"
+
+proc defaultVault*(): string =
+  ## GRIM_VAULT override, else `default.vault` from config.properties.
+  let fromEnv = getEnv("GRIM_VAULT")
+  if fromEnv.len > 0:
+    return fromEnv
+  let cfg = grimHome() / "config.properties"
+  if fileExists(cfg):
+    for rawLine in readFile(cfg).splitLines():
+      let line = rawLine.strip()
+      if line.startsWith("default.vault="):
+        return line[14 ..^ 1].strip()
+  ""

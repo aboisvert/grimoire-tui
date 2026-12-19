@@ -1,0 +1,19 @@
+# build output
+grim-ui
+nimcache/
+.nimcache/
+*.out
+
+# Compiled binaries under src/ and tests/ (mirrors grim)
+/src/**
+!/src/**/
+!/src/**/*.*
+/tests/**
+!/tests/**/
+!/tests/**/*.*
+
+# atlas / nimble dependency state (atlas.lock is committed)
+deps/
+nimble.paths
+nimble.develop
+nimbledeps

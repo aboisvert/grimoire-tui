@@ -1,0 +1,83 @@
+# grim-ui
+
+A full-screen console UI for [grim](../grimoire). It never reimplements vault
+or crypto logic: every operation shells out to the `grim` binary, which remains
+the single source of truth.
+
+Status: **first implementation (pass 1 — skeleton + browse)**. See
+[`docs/DESIGN.md`](docs/DESIGN.md) for the full design and
+[`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) for the task plan.
+
+## Requirements
+
+- Nim ≥ 2.2.12 (the same constraint as grim)
+- [`atlas`](https://github.com/nim-lang/atlas) for dependency management
+- A working `grim` binary (`GRIM_BIN` → `PATH` → `./grim`)
+- gpg / gpg-agent (used by grim)
+
+## Setup
+
+Dependencies are managed with atlas, not `nimble install`:
+
+```bash
+atlas init
+atlas use https://github.com/johnnovak/illwill
+atlas install
+atlas pin          # commit atlas.lock; deps/ is gitignored
+```
+
+Build and run:
+
+```bash
+nimble build               # emits ./grim-ui (namedBin maps grim_ui -> grim-ui)
+GRIM_BIN=/path/to/grim ./grim-ui
+just build                 # optional release build into dist/ via the Justfile
+```
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `j/k`, `↑/↓` | move selection |
+| `g/G` | top / bottom |
+| `Tab` / `Shift-Tab` | cycle panes forward / backward |
+| `Enter` / `Esc` | open / go back |
+| `r` | reveal concealed values (~10 s); auto-clears on navigation |
+| `y` | copy a reference — cycles `grim://` → `op://` (starts with `grim://`) |
+| `c` | copy plaintext (only while revealed) |
+| `n` / `e` / `d` | new / edit / delete secret (masked form; confirm before delete) |
+| `s` | set default vault (`grim vault use`) |
+| `:` | command palette |
+| `?` | help overlay |
+| `q`, `Ctrl-C` | quit and restore the terminal |
+
+Palette commands: `help`, `quit`, `filter`, `reveal`, `copy [value]`,
+`secret create|edit`, `item create|edit`, `vault create|rotate`,
+`service account`, `run <command>`, `read <ref>`, `inject -i <file> -o <file>`,
+`account`.
+`run` splits the command on whitespace into an argv array (no shell parsing, no
+quoting support yet). `read` will not display or copy plaintext unless a reveal
+is active.
+
+Mouse: click a pane to select it and an item to open it; scroll moves the
+active list.
+
+## Security model
+
+- Concealed values are never drawn without an explicit, timed `r` reveal.
+- Every grim call is wrapped in the **universal suspend guard**: illwill is
+  deinitialised, pending input is flushed with `tcFlush`, grim runs synchronously
+  with inherited stdio and no key polling, then illwill is re-initialised with a
+  full redraw. This hands a clean terminal to gpg pinentry and closes the input
+  race. See `docs/gpg-passphrase-options.md`.
+- `GPG_TTY` is set at startup when unset.
+
+## Tests
+
+```bash
+nimble test
+# or individually:
+nim c -r --hints:off --path:src tests/tgrimclient.nim
+nim c -r --hints:off --path:src tests/tfilter.nim
+nim c -r --hints:off --path:src tests/tintegration.nim
+```

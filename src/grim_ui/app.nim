@@ -1,0 +1,696 @@
+## Application state machine and main loop.
+
+import std/[times, json, strutils]
+import illwill
+import grimclient, layout, model, util
+import views/[browse, forms]
+
+var
+  gState: BrowseState
+  gTb: TerminalBuffer
+  gWidth = 0
+  gHeight = 0
+  sigintRequested = false
+
+proc ctrlCHook() {.noconv.} =
+  sigintRequested = true
+
+proc cleanExit*() {.noreturn.} =
+  ## Restore the terminal unless grim currently owns it (guard's finally re-inits).
+  if not gSuspended and gIllwillActive:
+    illwillDeinit()
+  quit(0)
+
+proc termSize(): tuple[w, h: int] =
+  let w = terminalWidth()
+  let h = terminalHeight()
+  ((if w <= 0: 80 else: w), (if h <= 0: 24 else: h))
+
+proc renderCurrent() =
+  renderBrowse(gTb, gState)
+  case gState.mode
+  of browse:
+    discard
+  of form:
+    let labels = if gState.labels.len > 0: gState.labels else: @["Value"]
+    let bufs = if gState.bufs.len > 0: gState.bufs else: @[""]
+    let masked = if gState.action in {createSecret, editSecret, rotateSecret}: @[1]
+                 elif gState.action == createItem: @[3]
+                 elif gState.action == editItem: @[2]
+                 else: @[1]
+    drawForm(gTb, $gState.action, labels, bufs, gState.field, masked)
+  of confirm:
+    drawConfirm(gTb, gState.confirmMessage)
+  of palette:
+    drawPalette(gTb, gState.bufs[0])
+  of help:
+    drawHelp(gTb)
+  gTb.display()
+
+proc setStatus(r: GrimResult) =
+  if r.ok:
+    gState.status = "last: ok (" & $r.code & ")"
+  else:
+    gState.status = "last: " & cleanMessage(r) & " (" & $r.code & ")"
+
+proc currentVaultId(): string =
+  if gState.selectedVault >= 0 and gState.selectedVault < gState.vaults.len:
+    gState.vaults[gState.selectedVault].id
+  else:
+    ""
+
+proc currentVaultName(): string =
+  if gState.selectedVault >= 0 and gState.selectedVault < gState.vaults.len:
+    let v = gState.vaults[gState.selectedVault]
+    if v.name.len > 0: v.name else: v.id
+  else:
+    ""
+
+proc clearReveal() =
+  gState.reveal = false
+  gState.revealUntil = 0
+  gState.detail = Item()
+
+proc loadDetail(doReveal: bool) =
+  if gState.selectedItem < 0 or gState.selectedItem >= gState.items.len:
+    clearReveal()
+    return
+  let it = gState.items[gState.selectedItem]
+  var vid = it.vaultId
+  if vid.len == 0:
+    vid = currentVaultId()
+  if vid.len == 0:
+    gState.status = "no vault selected"
+    return
+  var args = @["item", "get", it.id, "--vault", vid, "--format", "json"]
+  if doReveal:
+    args.add "--reveal"
+  let (r, node) = execJson(args)
+  if not r.ok:
+    setStatus(r)
+    return
+  gState.detail = parseItemDetail(node)
+  gState.reveal = doReveal
+  gState.revealUntil = if doReveal: epochTime() + 10.0 else: 0
+  setStatus(r)
+
+proc loadItems() =
+  gState.items = @[]
+  clearReveal()
+  if gState.selectedVault < 0 or gState.selectedVault >= gState.vaults.len:
+    return
+  let vid = gState.vaults[gState.selectedVault].id
+  let (r, node) = execJson(@["item", "list", "--format", "json",
+                            "--vault", vid])
+  if not r.ok:
+    setStatus(r)
+    return
+  gState.items = parseItemList(node)
+  setStatus(r)
+
+proc loadVaults() =
+  gState.defaultVault = defaultVault()
+  let (r, node) = execJson(@["vault", "list", "--format", "json"])
+  if not r.ok:
+    setStatus(r)
+    return
+  gState.vaults = @[]
+  for id in parseVaultList(node):
+    let (gr, gn) = execJson(@["vault", "get", id, "--format", "json"])
+    var v = parseVaultGet(gn, id)
+    if not gr.ok:
+      v.name = id
+      setStatus(gr)
+    gState.vaults.add v
+  setStatus(r)
+  if gState.vaults.len > 0:
+    loadItems()
+
+proc filterQueryActive(): string =
+  if gState.filterMode: gState.filterQuery else: ""
+
+proc visibleVaults(): seq[int] =
+  let q = filterQueryActive()
+  for i, v in gState.vaults:
+    if fuzzyMatch(v.name, q) or fuzzyMatch(v.id, q):
+      result.add i
+
+proc visibleItems(): seq[int] =
+  let q = filterQueryActive()
+  for i, it in gState.items:
+    if fuzzyMatch(it.title, q) or fuzzyMatch(it.category, q):
+      result.add i
+
+proc stepVisible(current, delta: int, vis: seq[int]): int =
+  if vis.len == 0:
+    return current
+  let pos = vis.find(current)
+  if pos < 0:
+    return vis[0]
+  vis[(pos + delta + vis.len) mod vis.len]
+
+proc lastVisible(vis: seq[int]): int =
+  if vis.len > 0: vis[vis.len - 1] else: -1
+
+proc isShiftTab(): bool =
+  ## illwill does not map ESC [ Z; peek for it after an Escape keypress.
+  if getKeyWithTimeout(10) == Key.LeftBracket:
+    return getKeyWithTimeout(10) == Key.Z
+  false
+
+proc cyclePane(backwards: bool) =
+  clearReveal()
+  gState.activePane = if backwards:
+    case gState.activePane
+    of vaultPane: detailPane
+    of itemPane: vaultPane
+    of detailPane: itemPane
+  else:
+    case gState.activePane
+    of vaultPane: itemPane
+    of itemPane: detailPane
+    of detailPane: vaultPane
+
+proc handleMouse() =
+  let m = getMouse()
+  let pr = paneRects(gWidth, gHeight)
+  if m.scroll:
+    let dir = if m.scrollDir == sdUp: -1 else: 1
+    clearReveal()
+    case gState.activePane
+    of vaultPane:
+      gState.selectedVault = stepVisible(gState.selectedVault, dir, visibleVaults())
+      gState.selectedItem = -1
+      loadItems()
+    of itemPane, detailPane:
+      gState.selectedItem = stepVisible(gState.selectedItem, dir, visibleItems())
+      loadDetail(false)
+    return
+  if m.action != mbaPressed or m.button != mbLeft:
+    return
+  if m.y >= pr.vaults.y and m.y <= pr.vaults.y2:
+    gState.activePane = vaultPane
+    let idx = m.y - pr.vaults.y - 1
+    let vis = visibleVaults()
+    if idx >= 0 and idx < vis.len:
+      clearReveal()
+      gState.selectedVault = vis[idx]
+      gState.selectedItem = -1
+      loadItems()
+  elif m.y >= pr.items.y and m.y <= pr.items.y2:
+    gState.activePane = itemPane
+    let idx = m.y - pr.items.y - 1
+    let vis = visibleItems()
+    if idx >= 0 and idx < vis.len:
+      clearReveal()
+      gState.selectedItem = vis[idx]
+      loadDetail(false)
+  elif m.y >= pr.detail.y and m.y <= pr.detail.y2:
+    gState.activePane = detailPane
+
+proc copyReference() =
+  var refText = ""
+  case gState.refScheme
+  of grimRef:
+    if gState.detail.title.len == 0:
+      loadDetail(false)
+    let vault = if gState.detail.vaultName.len > 0:
+                  gState.detail.vaultName
+                else:
+                  currentVaultName()
+    let title = if gState.detail.title.len > 0:
+                  gState.detail.title
+                else:
+                  if gState.selectedItem >= 0 and
+                      gState.selectedItem < gState.items.len:
+                    gState.items[gState.selectedItem].title
+                  else: ""
+    if vault.len == 0 or title.len == 0:
+      gState.status = "select an item first"
+      return
+    refText = makeGrimRef(vault, title)
+  of opRef:
+    if gState.detail.title.len == 0:
+      loadDetail(false)
+    for f in gState.detail.fields:
+      if f.reference.len > 0:
+        refText = f.reference
+        break
+    if refText.len == 0:
+      gState.status = "no op:// reference for this item"
+      return
+  if copyToClipboard(refText):
+    gState.status = "copied " & $gState.refScheme & " ref"
+    gState.refScheme = if gState.refScheme == grimRef: opRef else: grimRef
+  else:
+    gState.status = "no clipboard tool (wl-copy / xclip / pbcopy)"
+
+proc copyPlaintext() =
+  if not gState.reveal:
+    gState.status = "reveal first (r)"
+    return
+  var value = ""
+  for f in gState.detail.fields:
+    if f.value.len > 0:
+      value = f.value
+      break
+  if value.len == 0:
+    gState.status = "nothing revealed to copy"
+  elif copyToClipboard(value):
+    gState.status = "copied revealed value"
+  else:
+    gState.status = "no clipboard tool (wl-copy / xclip / pbcopy)"
+
+proc selectedSecretTitle(): string =
+  if gState.selectedItem >= 0 and gState.selectedItem < gState.items.len:
+    gState.items[gState.selectedItem].title
+  else:
+    ""
+
+proc selectedItem(): Item =
+  if gState.selectedItem >= 0 and gState.selectedItem < gState.items.len:
+    gState.items[gState.selectedItem]
+  else:
+    Item()
+
+proc openForm(action: ActionKind, labels: seq[string], bufs: seq[string]) =
+  gState.mode = form
+  gState.action = action
+  gState.field = 0
+  gState.labels = labels
+  gState.bufs = bufs
+
+proc openSecretForm(action: ActionKind) =
+  openForm(action, @["Title", "Value"],
+           @[if action == editSecret: selectedSecretTitle() else: "", ""])
+
+proc submitForm() =
+  let vid = currentVaultId()
+  case gState.action
+  of createSecret, editSecret:
+    if gState.bufs[0].len == 0:
+      gState.status = "title required"
+      return
+    if vid.len == 0:
+      gState.status = "no vault selected"
+      return
+    let verb = if gState.action == createSecret: "create" else: "edit"
+    let r = execGrim(@["secret", verb, gState.bufs[0], "--vault", vid,
+                       "--stdin"], gState.bufs[1])
+    setStatus(r)
+    if r.ok:
+      loadItems()
+      gState.status = gState.status & " (saved)"
+  of createItem:
+    if vid.len == 0 or gState.bufs[0].len == 0:
+      gState.status = "vault and title required"
+      return
+    var fields = newJArray()
+    fields.add(%*{"id": gState.bufs[2], "type": "CONCEALED",
+                   "value": gState.bufs[3]})
+    let tpl = $(%*{"title": gState.bufs[0], "category": gState.bufs[1],
+                    "fields": fields})
+    let r = execGrim(@["item", "create", "-", "--format", "json",
+                       "--vault", vid], tpl)
+    setStatus(r)
+    if r.ok:
+      loadItems()
+      gState.status = gState.status & " (item created)"
+  of editItem:
+    let it = selectedItem()
+    if it.id.len == 0 or vid.len == 0:
+      gState.status = "select an item first"
+      return
+    let (dr, _) = execJson(@["item", "get", it.id, "--vault", vid,
+                             "--format", "json", "--reveal"])
+    if not dr.ok:
+      setStatus(dr)
+      return
+    var node = parseJson(dr.stdout)
+    node["title"] = %gState.bufs[0]
+    if node.hasKey("fields") and node["fields"].kind == JArray:
+      for f in node["fields"]:
+        if f.kind == JObject and f.getS("id") == gState.bufs[1]:
+          f["value"] = %gState.bufs[2]
+          f.delete("reference")
+    let r = execGrim(@["item", "edit", it.id, "--vault", vid,
+                       "--format", "json"], $node)
+    setStatus(r)
+    if r.ok:
+      loadItems()
+      gState.status = gState.status & " (item updated)"
+  of createVault:
+    if gState.bufs[0].len == 0:
+      gState.status = "vault id required"
+      return
+    var args = @["vault", "create", gState.bufs[0], "--format", "json"]
+    if gState.bufs[1].len > 0:
+      args.add "--gpg-recipient"
+      args.add gState.bufs[1]
+    if gState.bufs[2].len > 0:
+      args.add "--description"
+      args.add gState.bufs[2]
+    let r = execGrim(args)
+    setStatus(r)
+    if r.ok:
+      loadVaults()
+      gState.status = gState.status & " (vault created)"
+  of rotateSecret:
+    if gState.bufs[0].len == 0 or vid.len == 0:
+      gState.status = "secret id and vault required"
+      return
+    let r = execGrim(@["vault", "rotate-secret", gState.bufs[0],
+                       "--vault", vid, "--stdin"], gState.bufs[1])
+    setStatus(r)
+  of serviceAccount:
+    if gState.bufs[0].len == 0 or gState.bufs[1].len == 0:
+      gState.status = "name and grant required"
+      return
+    var args = @["service-account", "create", gState.bufs[0],
+                 "--vault", gState.bufs[1], "--raw"]
+    if gState.bufs[2].len > 0:
+      args.add "--expires-in"
+      args.add gState.bufs[2]
+    let r = execGrim(args)
+    if r.ok:
+      if copyToClipboard(r.stdout.strip()):
+        gState.status = "token created and copied"
+      else:
+        gState.status = "token created; no clipboard tool available"
+    else:
+      setStatus(r)
+  of runCommand:
+    let words = gState.bufs[0].splitWhitespace()
+    if words.len == 0:
+      gState.status = "command required"
+      return
+    var args = @["run", "--"]
+    for word in words:
+      args.add word
+    let r = execGrim(args, inheritStreams = true)
+    gState.status = "child exit: " & $r.code
+  else:
+    discard
+  # Zero every form buffer: values and tokens must not linger in memory.
+  for i in 0 ..< gState.bufs.len:
+    gState.bufs[i] = ""
+  gState.mode = browse
+
+proc askDeleteSecret() =
+  let title = selectedSecretTitle()
+  if title.len == 0:
+    gState.status = "select a secret first"
+    return
+  gState.confirmMessage = "Delete secret " & title & "?"
+  gState.action = deleteSecret
+  gState.mode = confirm
+
+proc runConfirmed() =
+  if gState.action == deleteSecret:
+    let title = selectedSecretTitle()
+    let vid = currentVaultId()
+    if title.len > 0 and vid.len > 0:
+      let r = execGrim(@["secret", "delete", title, "--vault", vid, "--force"])
+      setStatus(r)
+      if r.ok:
+        loadItems()
+  gState.mode = browse
+  gState.action = none
+
+proc runPalette() =
+  let raw = gState.bufs[0].strip()
+  let parts = raw.splitWhitespace()
+  gState.bufs[0] = ""
+  gState.mode = browse
+  if parts.len == 0:
+    return
+  case parts[0]
+  of "help":
+    gState.mode = help
+  of "q", "quit":
+    cleanExit()
+  of "filter":
+    gState.filterMode = true
+    gState.filterQuery = ""
+  of "reveal":
+    loadDetail(true)
+  of "copy":
+    if parts.len > 1 and parts[1] == "value":
+      copyPlaintext()
+    else:
+      copyReference()
+  of "secret":
+    if parts.len > 1 and parts[1] == "create":
+      openSecretForm(createSecret)
+    elif parts.len > 1 and parts[1] == "edit":
+      openSecretForm(editSecret)
+    else:
+      gState.status = "usage: secret create|edit"
+  of "item":
+    if parts.len > 1 and parts[1] == "create":
+      openForm(createItem, @["Title", "Category", "Field id", "Value"],
+               @["", "LOGIN", "password", ""])
+    elif parts.len > 1 and parts[1] == "edit":
+      openForm(editItem, @["Title", "Field id", "New value"],
+               @[selectedItem().title, "password", ""])
+    else:
+      gState.status = "usage: item create|edit"
+  of "vault":
+    if parts.len > 1 and parts[1] == "create":
+      openForm(createVault, @["Vault id", "GPG recipient (optional)", "Description"],
+               @["", "", ""])
+    elif parts.len > 1 and parts[1] == "rotate":
+      openForm(rotateSecret, @["New secret id", "Value (blank = generate)"],
+               @["", ""])
+    else:
+      gState.status = "usage: vault create|rotate"
+  of "service", "service-account":
+    openForm(serviceAccount, @["Name", "Grant (vault:caps)", "Expires in"],
+             @["", currentVaultId() & ":read_items", ""])
+  of "run":
+    let cmd = if raw.len > 3: raw[3 ..^ 1].strip() else: ""
+    openForm(runCommand, @["Command (whitespace-separated argv)"], @[cmd])
+  of "read":
+    if parts.len < 2:
+      gState.status = "usage: read <op:// or grim:// reference>"
+      return
+    let r = execGrim(@["read", parts[1]])
+    if not r.ok:
+      setStatus(r)
+    elif gState.reveal:
+      if copyToClipboard(r.stdout.strip()):
+        gState.status = "read value copied"
+      else:
+        gState.status = "read ok; no clipboard tool available"
+    else:
+      gState.status = "read ok (value concealed; r to reveal before copy)"
+  of "inject":
+    # inject -i <file> -o <file>; write only to the user-named output file.
+    var args = @["inject"]
+    var i = 1
+    while i < parts.len:
+      if (parts[i] == "-i" or parts[i] == "-o") and i + 1 < parts.len:
+        args.add parts[i]
+        args.add parts[i + 1]
+        inc i
+      inc i
+    if args.len < 5:
+      gState.status = "usage: inject -i <file> -o <file>"
+      return
+    let r = execGrim(args)
+    setStatus(r)
+    if r.ok:
+      gState.status = "injected to " & args[^1]
+  of "account":
+    let (r, node) = execJson(@["account", "list", "--format", "json"])
+    if r.ok:
+      gState.status = "account: " & node.getS("name") & " (" &
+                      node.getS("id") & ")"
+    else:
+      setStatus(r)
+  else:
+    gState.status = "unknown command: " & parts[0]
+
+proc run*() =
+  setupGpgTty()
+  setControlCHook(ctrlCHook)
+  illwillInit(fullscreen = true, mouse = true)
+  hideCursor()
+  gIllwillActive = true
+  let initialSize = termSize()
+  gWidth = initialSize.w
+  gHeight = initialSize.h
+  gTb = newTerminalBuffer(gWidth, gHeight)
+  afterResume = proc() = renderCurrent()
+
+  gState = BrowseState(selectedVault: 0, selectedItem: -1,
+                       activePane: vaultPane, refScheme: grimRef,
+                       mode: browse, action: none, field: 0,
+                       bufs: @[""], labels: @[])
+  loadVaults()
+
+  while true:
+    if sigintRequested:
+      cleanExit()
+    if gState.reveal and epochTime() >= gState.revealUntil:
+      clearReveal()
+    let sz = termSize()
+    if sz.w != gWidth or sz.h != gHeight:
+      gWidth = sz.w
+      gHeight = sz.h
+      gTb = newTerminalBuffer(gWidth, gHeight)
+    renderCurrent()
+
+    let key = getKeyWithTimeout(60)
+
+    if gState.mode == help:
+      case key
+      of Key.Escape, Key.Enter, Key.Space, Key.Q, Key.QuestionMark:
+        gState.mode = browse
+      else:
+        discard
+      continue
+
+    if gState.mode == palette:
+      case key
+      of Key.Escape:
+        gState.mode = browse
+        gState.bufs[0] = ""
+      of Key.Enter:
+        runPalette()
+      of Key.Backspace:
+        if gState.bufs[0].len > 0:
+          gState.bufs[0].setLen(gState.bufs[0].len - 1)
+      else:
+        if ord(key) >= 32 and ord(key) <= 126:
+          gState.bufs[0].add char(ord(key))
+      continue
+
+    if gState.mode == form:
+      case key
+      of Key.Escape:
+        gState.mode = browse
+        for i in 0 ..< gState.bufs.len:
+          gState.bufs[i] = ""
+      of Key.Tab:
+        if gState.bufs.len > 0:
+          gState.field = (gState.field + 1) mod gState.bufs.len
+      of Key.Enter:
+        submitForm()
+      of Key.Backspace:
+        if gState.field < gState.bufs.len and gState.bufs[gState.field].len > 0:
+          gState.bufs[gState.field].setLen(gState.bufs[gState.field].len - 1)
+      else:
+        if ord(key) >= 32 and ord(key) <= 126 and gState.field < gState.bufs.len:
+          gState.bufs[gState.field].add char(ord(key))
+      continue
+
+    if gState.mode == confirm:
+      case key
+      of Key.Y, Key.Enter:
+        runConfirmed()
+      else:
+        gState.mode = browse
+        gState.action = none
+      continue
+
+    if gState.filterMode:
+      case key
+      of Key.Escape:
+        gState.filterMode = false
+        gState.filterQuery = ""
+      of Key.Backspace:
+        if gState.filterQuery.len > 0:
+          gState.filterQuery.setLen(gState.filterQuery.len - 1)
+      of Key.Enter:
+        gState.filterMode = false
+      else:
+        if ord(key) >= 32 and ord(key) <= 126:
+          gState.filterQuery.add char(ord(key))
+      continue
+
+    case key
+    of Key.Q, Key.CtrlC:
+      cleanExit()
+    of Key.J, Key.Down:
+      clearReveal()
+      case gState.activePane
+      of vaultPane:
+        gState.selectedVault = stepVisible(gState.selectedVault, 1, visibleVaults())
+        gState.selectedItem = -1
+        loadItems()
+      of itemPane, detailPane:
+        gState.selectedItem = stepVisible(gState.selectedItem, 1, visibleItems())
+        loadDetail(false)
+    of Key.K, Key.Up:
+      clearReveal()
+      case gState.activePane
+      of vaultPane:
+        gState.selectedVault = stepVisible(gState.selectedVault, -1, visibleVaults())
+        gState.selectedItem = -1
+        loadItems()
+      of itemPane, detailPane:
+        gState.selectedItem = stepVisible(gState.selectedItem, -1, visibleItems())
+        loadDetail(false)
+    of Key.G:
+      clearReveal()
+      case gState.activePane
+      of vaultPane:
+        gState.selectedVault = lastVisible(visibleVaults())
+        gState.selectedItem = -1
+        loadItems()
+      of itemPane, detailPane:
+        gState.selectedItem = lastVisible(visibleItems())
+        loadDetail(false)
+    of Key.Tab:
+      cyclePane(false)
+    of Key.Mouse:
+      handleMouse()
+    of Key.Enter:
+      clearReveal()
+      case gState.activePane
+      of vaultPane:
+        gState.activePane = itemPane
+        loadItems()
+      of itemPane, detailPane:
+        if gState.selectedItem >= 0:
+          gState.activePane = detailPane
+          loadDetail(false)
+    of Key.Escape:
+      if isShiftTab():
+        cyclePane(true)
+      else:
+        clearReveal()
+        case gState.activePane
+        of vaultPane: discard
+        of itemPane: gState.activePane = vaultPane
+        of detailPane: gState.activePane = itemPane
+    of Key.Slash:
+      gState.filterMode = true
+      gState.filterQuery = ""
+    of Key.R:
+      loadDetail(true)
+    of Key.Y:
+      copyReference()
+    of Key.C:
+      copyPlaintext()
+    of Key.N:
+      openSecretForm(createSecret)
+    of Key.E:
+      openSecretForm(editSecret)
+    of Key.D:
+      askDeleteSecret()
+    of Key.S:
+      let vid = currentVaultId()
+      if vid.len == 0:
+        gState.status = "no vault selected"
+      else:
+        let r = execGrim(@["vault", "use", vid])
+        setStatus(r)
+    of Key.Colon:
+      gState.mode = palette
+      gState.bufs = @[""]
+    of Key.QuestionMark:
+      gState.mode = help
+    else:
+      discard
