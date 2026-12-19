@@ -1,7 +1,7 @@
 ## Three-pane master-detail browse view.
 
 import illwill
-import ../layout, ../model, ../theme, ../widgets, ../util
+import ../layout, ../model, ../recipients, ../theme, ../widgets, ../util
 import forms
 
 type
@@ -27,6 +27,9 @@ type
     labels*: seq[string]
     field*: int
     formError*: string
+    recipients*: seq[Recipient]
+    recipientIndex*: int
+    recipientActive*: bool
     confirmMessage*: string
     status*: string
 

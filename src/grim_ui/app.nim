@@ -2,7 +2,7 @@
 
 import std/[times, json, strutils, os]
 import illwill
-import grimclient, layout, model, util
+import grimclient, layout, model, recipients, util
 import views/[browse, forms]
 
 var
@@ -43,6 +43,11 @@ proc renderCurrent() =
       else: @[]
     drawForm(gTb, $gState.action, labels, bufs, gState.field, masked,
              gState.formError)
+  of recipientPicker:
+    var lines: seq[string] = @[]
+    for k in gState.recipients:
+      lines.add k.uid & " — " & k.fingerprint
+    drawRecipientPicker(gTb, lines, gState.recipientIndex)
   of confirm:
     drawConfirm(gTb, gState.confirmMessage)
   of palette:
@@ -328,11 +333,23 @@ proc openSecretForm(action: ActionKind) =
            @[if action == editSecret: selectedSecretTitle() else: "", ""])
 
 proc openVaultCreateForm() =
+  let keys = listSecretRecipients()
+  var initial = getEnv("GRIM_GPG_RECIPIENT")
+  var idx = -1
+  if initial.len == 0 and keys.len > 0:
+    initial = keys[0].fingerprint
+    idx = 0
+  for i, k in keys:
+    if initial.len > 0 and (k.fingerprint == initial or k.uid == initial):
+      idx = i
   openForm(createVault,
-           @["Vault id", "GPG recipient (optional)",
+           @["Vault id", "GPG recipient (pick or type)",
              "Description (applied after create)",
              "Location (h=HOME/GRIM_HOME, c=current dir)"],
-           @["", "", "", "h"])
+           @["", initial, "", "h"])
+  gState.recipients = keys
+  gState.recipientIndex = if idx >= 0: idx else: 0
+  gState.recipientActive = idx >= 0
 
 proc openVaultEditForm() =
   var v = Vault()
@@ -686,7 +703,8 @@ proc run*() =
   while true:
     if sigintRequested:
       cleanExit()
-    let inTextEntry = gState.mode in {form, palette, confirm} or gState.filterMode
+    let inTextEntry = gState.mode in {form, palette, confirm,
+                                      recipientPicker} or gState.filterMode
     if inTextEntry != textEntryActive:
       setTextEntry(inTextEntry)
     if gState.reveal and epochTime() >= gState.revealUntil:
@@ -727,6 +745,29 @@ proc run*() =
           gState.bufs[0].add char(ord(key))
       continue
 
+    if gState.mode == recipientPicker:
+      case key
+      of Key.Up:
+        if gState.recipients.len > 0:
+          gState.recipientIndex =
+            (gState.recipientIndex - 1 + gState.recipients.len) mod
+            gState.recipients.len
+      of Key.Down:
+        if gState.recipients.len > 0:
+          gState.recipientIndex =
+            (gState.recipientIndex + 1) mod gState.recipients.len
+      of Key.Enter:
+        if gState.recipients.len > 0:
+          gState.bufs[1] = gState.recipients[gState.recipientIndex].fingerprint
+          gState.recipientActive = true
+        gState.mode = form
+        gState.field = 2
+      of Key.Escape:
+        gState.mode = form
+      else:
+        discard
+      continue
+
     if gState.mode == form:
       case key
       of Key.Escape:
@@ -742,7 +783,10 @@ proc run*() =
         if gState.bufs.len > 0:
           gState.field = (gState.field - 1 + gState.bufs.len) mod gState.bufs.len
       of Key.Enter:
-        submitForm()
+        if gState.action == createVault and gState.field == 1:
+          gState.mode = recipientPicker
+        else:
+          submitForm()
       of Key.Backspace:
         if gState.field < gState.bufs.len and gState.bufs[gState.field].len > 0:
           gState.bufs[gState.field].setLen(gState.bufs[gState.field].len - 1)
@@ -753,6 +797,8 @@ proc run*() =
             gState.bufs[3] = $char(ord(key))
           else:
             gState.bufs[gState.field].add char(ord(key))
+            if gState.action == createVault and gState.field == 1:
+              gState.recipientActive = false
       continue
 
     if gState.mode == confirm:

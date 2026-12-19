@@ -6,7 +6,7 @@ import ../widgets
 
 type
   UiMode* = enum
-    browse, form, confirm, palette, help
+    browse, form, confirm, palette, help, recipientPicker
   ActionKind* = enum
     none, createSecret, editSecret, deleteSecret,
     createItem, editItem, createVault, editVault, deleteVault, rotateSecret,
@@ -43,9 +43,24 @@ proc drawForm*(tb: var TerminalBuffer, title: string,
   for i, label in labels:
     let shown = if i in masked: repeat("*", bufs[i].len) else: bufs[i]
     lines.add (if i == field: "> " else: "  ") & label & ":  " & shown
+  if title == "createVault" and field == 1:
+    lines.add "Enter open recipient list · type for custom"
   lines.add ""
   lines.add "Tab/Up/Down field · Enter submit · Esc cancel"
   drawModal(tb, title, lines, error)
+
+proc drawRecipientPicker*(tb: var TerminalBuffer, uidLines: seq[string],
+                          index: int) =
+  if uidLines.len == 0:
+    drawModal(tb, "GPG recipients", @["no secret keys found", "",
+                                       "Esc back to the form"])
+    return
+  var lines: seq[string] = @[]
+  for i, line in uidLines:
+    lines.add (if i == index: "> " else: "  ") & line
+  lines.add ""
+  lines.add "Up/Down move · Enter select · Esc cancel"
+  drawModal(tb, "GPG recipients", lines)
 
 proc drawConfirm*(tb: var TerminalBuffer, message: string) =
   drawModal(tb, "Confirm", @[message, "", "y / Enter confirm · n / Esc cancel"])

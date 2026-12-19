@@ -85,6 +85,11 @@ On first run, if grim reports no vaults, grim-ui opens the vault-create form
 immediately. Cancelling it leaves a hint in the status bar; press `c` in the
 VAULTS pane to create one later.
 
+The `vault create` recipient field offers a pick list of secret GPG keys
+(read-only `gpg --list-secret-keys`): with that field focused, `Enter` opens the
+list, `Up`/`Down` move, and `Enter` selects the key's fingerprint. Typing in the
+field still accepts a custom recipient (email/key id/fingerprint).
+
 `vault create` also asks for a **Location**: `h` (pre-selected) uses grim's
 normal resolution (`GRIM_HOME`, else nearest `.grimoire`, else `~/.grimoire`);
 `c` creates `./.grimoire` in the current directory and switches grim-ui to that
