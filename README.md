@@ -36,25 +36,48 @@ just build                 # optional release build into dist/ via the Justfile
 
 ## Keys
 
+Keys are context-aware: navigation is global, actions follow the focused pane.
+The status legend and `?` help change with the pane. `n` is reserved/unbound.
+
+Global:
+
 | Key | Action |
 |---|---|
 | `j/k`, `↑/↓` | move selection |
 | `g/G` | top / bottom |
 | `Tab` / `Shift-Tab` | cycle panes forward / backward |
 | `Enter` / `Esc` | open / go back |
-| `r` | reveal concealed values (~10 s); auto-clears on navigation |
-| `y` | copy a reference — cycles `grim://` → `op://` (starts with `grim://`) |
-| `c` | copy plaintext (only while revealed) |
-| `n` / `e` / `d` | new / edit / delete secret (masked form; confirm before delete) |
-| `s` | set default vault (`grim vault use`) |
+| `/` | live filter |
 | `:` | command palette |
-| `?` | help overlay |
+| `?` | context-aware help |
 | `q`, `Ctrl-C` | quit and restore the terminal |
 
+VAULTS pane:
+
+| Key | Action |
+|---|---|
+| `c` | create vault (asks for location) |
+| `e` | edit vault |
+| `d` | delete vault and its items (confirm → `--force`) |
+| `s` | set default vault (`grim vault use`) |
+| `r` | rotate vault secret |
+
+ITEMS / DETAIL panes (same item context):
+
+| Key | Action |
+|---|---|
+| `c` | create secret (masked form) |
+| `C` | create op-style item (JSON form) |
+| `e` | edit selected item / secret |
+| `d` | delete selected item / secret (confirm → `--force`) |
+| `r` | reveal concealed values (~10 s) |
+| `y` | copy reference — cycles `grim://` → `op://` (starts with `grim://`) |
+| `p` | copy plaintext (only while revealed) |
+
 Palette commands: `help`, `quit`, `filter`, `reveal`, `copy [value]`,
-`secret create|edit`, `item create|edit`, `vault create|rotate`,
-`service account`, `run <command>`, `read <ref>`, `inject -i <file> -o <file>`,
-`account`.
+`secret create|edit`, `item create|edit`,
+`vault create|edit|delete|rotate`, `service account`, `run <command>`,
+`read <ref>`, `inject -i <file> -o <file>`, `account`.
 
 `vault create` also asks for a **Location**: leave blank or enter `1` for grim's
 normal resolution (`GRIM_HOME`, else nearest `.grimoire`, else `~/.grimoire`);

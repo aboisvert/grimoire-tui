@@ -29,7 +29,12 @@ type
     confirmMessage*: string
     status*: string
 
-const KeyLegend = "j/k move · Tab pane · Enter/Esc open/back · / filter · r reveal · y ref · c copy · n/e/d secrets · s default · : cmd · ? help · q quit"
+proc keyLegend(s: BrowseState): string =
+  let nav = "j/k move · Tab pane · Enter/Esc open/back · / filter · : cmd · ? help · q quit"
+  if s.activePane == vaultPane:
+    "VAULT: c new · e edit · d delete · s default · r rotate · " & nav
+  else:
+    "ITEM: c new secret · C new item · e edit · d delete · r reveal · y ref · p copy · " & nav
 
 proc renderBrowse*(tb: var TerminalBuffer, s: BrowseState) =
   let w = terminalWidth()
@@ -87,4 +92,4 @@ proc renderBrowse*(tb: var TerminalBuffer, s: BrowseState) =
     tb.setForegroundColor(fgNone)
 
   let refHint = " next y: " & (if s.refScheme == grimRef: "op://" else: "grim://")
-  drawFooter(tb, h - 2, w, KeyLegend, s.status & refHint)
+  drawFooter(tb, h - 2, w, keyLegend(s), s.status & refHint)

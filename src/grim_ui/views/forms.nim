@@ -9,7 +9,7 @@ type
     browse, form, confirm, palette, help
   ActionKind* = enum
     none, createSecret, editSecret, deleteSecret,
-    createItem, editItem, createVault, rotateSecret,
+    createItem, editItem, createVault, editVault, deleteVault, rotateSecret,
     serviceAccount, runCommand
 
 proc drawModal*(tb: var TerminalBuffer, title: string,
@@ -51,20 +51,36 @@ proc drawPalette*(tb: var TerminalBuffer, buffer: string) =
     "e.g. item create · item edit · vault create · vault rotate",
     "service account · run <cmd> · account · help · q"])
 
-const HelpLines* = @[
+const GlobalHelpLines* = @[
   "j/k, Up/Down  move selection",
   "g/G           top / bottom",
-  "Tab           cycle panes",
+  "Tab/Shift-Tab cycle panes forward / back",
   "Enter/Esc     open / go back",
   "/             live filter",
-  "r             reveal (~10s)",
-  "y             copy reference (grim:// then op://)",
-  "c             copy plaintext (only during reveal)",
-  "n/e/d         new / edit / delete secret",
-  "s             set default vault",
   ":             command palette",
   "?             this help",
   "q, Ctrl-C     quit and restore terminal"]
 
-proc drawHelp*(tb: var TerminalBuffer) =
-  drawModal(tb, "Help", HelpLines)
+const VaultHelpLines* = @[
+  "c             create vault (asks for location)",
+  "e             edit vault",
+  "d             delete vault (confirm)",
+  "s             set default vault (grim vault use)",
+  "r             rotate vault secret",
+  "Enter         open vault's items"]
+
+const ItemHelpLines* = @[
+  "c             create secret (masked form)",
+  "C             create op-style item (JSON form)",
+  "e             edit selected item/secret",
+  "d             delete selected (confirm)",
+  "r             reveal values (~10s)",
+  "y             copy reference (grim:// then op://)",
+  "p             copy plaintext (only during reveal)",
+  "Enter         open item detail"]
+
+proc drawHelp*(tb: var TerminalBuffer, vaultPane: bool) =
+  var lines = GlobalHelpLines
+  for line in (if vaultPane: VaultHelpLines else: ItemHelpLines):
+    lines.add line
+  drawModal(tb, if vaultPane: "Help - VAULTS" else: "Help - ITEMS/DETAIL", lines)

@@ -63,7 +63,7 @@ line at the bottom:
 │              │ ▸ ssh-key     SSH_KEY   │ pass: •••••• [r]  │
 │              │                         │ ref: op://Auto/… │
 ├──────────────┴─────────────────────────┴──────────────────┤
-│ j/k move · Tab pane · / filter · r reveal · y ref · : cmd │
+│ j/k move · Tab pane · / filter · : cmd · ? help · q quit  │
 │ Automation vault · local account · last: ok (0)           │
 └────────────────────────────────────────────────────────────┘
 ```
@@ -88,21 +88,46 @@ Overlays (modal layer above the frame):
 Modes: `browse` (default), `filter`, `palette`, `form`, `confirm`, `help`.
 `Esc` pops one layer; `q` / `Ctrl-C` quits with terminal restore.
 
+Keys are **context-aware**: navigation is global, action keys follow the
+focused pane. The status-bar legend and `?` help change with the pane. Overlays
+(`filter`, `palette`, `form`, `confirm`, `help`) capture keys until closed.
+
+Global (any pane):
+
 | Key | Action |
 |---|---|
 | `j/k`, `↑/↓` | move selection in active pane |
 | `g/G` | top / bottom |
-| `Tab` / `Shift-Tab` | cycle panes |
+| `Tab` / `Shift-Tab` | cycle panes forward / backward |
 | `Enter` / `Esc` | drill into vault / open item detail; go back |
 | `/` | filter active list (live substring / fuzzy match) |
-| `r` | reveal concealed fields (timed) |
-| `y` | copy `op://` reference (never reveals) |
-| `c` | copy plaintext value (requires active reveal) |
-| `n / e / d` | new / edit / delete secret |
-| `s` | set default vault (`grim vault use`) |
-| `:` | command palette |
-| `?` | help |
+| `:` | command palette (escape hatch for every command) |
+| `?` | context-aware help |
 | `q`, `Ctrl-C` | quit, restore terminal, clear revealed values |
+
+VAULTS pane (acts on the selected vault):
+
+| Key | Action |
+|---|---|
+| `c` | create vault (asks for HOME/GRIM_HOME vs current dir) |
+| `e` | edit vault metadata / encryption |
+| `d` | delete vault and its items (in-app confirm → `--force`) |
+| `s` | set default vault (`grim vault use`) |
+| `r` | rotate vault secret |
+
+ITEMS and DETAIL panes (share one item context):
+
+| Key | Action |
+|---|---|
+| `c` | create secret (masked form → `grim secret create`) |
+| `C` | create op-style item (JSON form → `grim item create -`) |
+| `e` | edit selected item / secret |
+| `d` | delete selected item / secret (in-app confirm → `--force`) |
+| `r` | reveal concealed fields (timed ~10 s) |
+| `y` | copy reference — cycles `grim://` then `op://` (never reveals) |
+| `p` | copy plaintext value (requires active reveal) |
+
+`n` is reserved/unbound.
 
 Mouse (illwill `mouse=true`): click to select pane/item, click buttons in
 modals; scroll to move lists.

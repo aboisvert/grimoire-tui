@@ -45,7 +45,7 @@ proc renderCurrent() =
   of palette:
     drawPalette(gTb, gState.bufs[0])
   of help:
-    drawHelp(gTb)
+    drawHelp(gTb, gState.activePane == vaultPane)
   gTb.display()
 
 proc setStatus(r: GrimResult) =
@@ -285,6 +285,34 @@ proc openSecretForm(action: ActionKind) =
   openForm(action, @["Title", "Value"],
            @[if action == editSecret: selectedSecretTitle() else: "", ""])
 
+proc openVaultCreateForm() =
+  openForm(createVault,
+           @["Vault id", "GPG recipient (optional)", "Description",
+             "Location (1=HOME/GRIM_HOME, 2=current dir)"],
+           @["", "", "", ""])
+
+proc openVaultEditForm() =
+  var v = Vault()
+  if gState.selectedVault >= 0 and gState.selectedVault < gState.vaults.len:
+    v = gState.vaults[gState.selectedVault]
+  openForm(editVault,
+           @["Vault id", "Description", "GPG recipient (blank = keep)",
+             "Secret id (blank = keep)"],
+           @[v.id, v.description, "", ""])
+
+proc openVaultRotateForm() =
+  openForm(rotateSecret, @["New secret id", "Value (blank = generate)"],
+           @["", ""])
+
+proc askDeleteVault() =
+  if gState.selectedVault < 0 or gState.selectedVault >= gState.vaults.len:
+    gState.status = "select a vault first"
+    return
+  gState.confirmMessage = "Delete vault " &
+    gState.vaults[gState.selectedVault].id & " and all its items?"
+  gState.action = deleteVault
+  gState.mode = confirm
+
 proc submitForm() =
   let vid = currentVaultId()
   case gState.action
@@ -368,6 +396,25 @@ proc submitForm() =
       loadVaults()
       gState.status = gState.status & " (vault created in " &
                       (if location == 2: "current dir" else: "HOME/GRIM_HOME") & ")"
+  of editVault:
+    if gState.bufs[0].len == 0:
+      gState.status = "vault id required"
+      return
+    var args = @["vault", "edit", gState.bufs[0]]
+    if gState.bufs[1].len > 0:
+      args.add "--description"
+      args.add gState.bufs[1]
+    if gState.bufs[2].len > 0:
+      args.add "--gpg-recipient"
+      args.add gState.bufs[2]
+    if gState.bufs[3].len > 0:
+      args.add "--secret"
+      args.add gState.bufs[3]
+    let r = execGrim(args)
+    setStatus(r)
+    if r.ok:
+      loadVaults()
+      gState.status = gState.status & " (vault updated)"
   of rotateSecret:
     if gState.bufs[0].len == 0 or vid.len == 0:
       gState.status = "secret id and vault required"
@@ -419,7 +466,16 @@ proc askDeleteSecret() =
   gState.mode = confirm
 
 proc runConfirmed() =
-  if gState.action == deleteSecret:
+  if gState.action == deleteVault:
+    let vid = currentVaultId()
+    if vid.len > 0:
+      let r = execGrim(@["vault", "delete", vid, "--force"])
+      setStatus(r)
+      if r.ok:
+        gState.selectedVault = 0
+        gState.selectedItem = -1
+        loadVaults()
+  elif gState.action == deleteSecret:
     let title = selectedSecretTitle()
     let vid = currentVaultId()
     if title.len > 0 and vid.len > 0:
@@ -470,15 +526,15 @@ proc runPalette() =
       gState.status = "usage: item create|edit"
   of "vault":
     if parts.len > 1 and parts[1] == "create":
-      openForm(createVault,
-               @["Vault id", "GPG recipient (optional)", "Description",
-                 "Location (1=HOME/GRIM_HOME, 2=current dir)"],
-               @["", "", "", ""])
+      openVaultCreateForm()
+    elif parts.len > 1 and parts[1] == "edit":
+      openVaultEditForm()
+    elif parts.len > 1 and parts[1] == "delete":
+      askDeleteVault()
     elif parts.len > 1 and parts[1] == "rotate":
-      openForm(rotateSecret, @["New secret id", "Value (blank = generate)"],
-               @["", ""])
+      openVaultRotateForm()
     else:
-      gState.status = "usage: vault create|rotate"
+      gState.status = "usage: vault create|edit|delete|rotate"
   of "service", "service-account":
     openForm(serviceAccount, @["Name", "Grant (vault:caps)", "Expires in"],
              @["", currentVaultId() & ":read_items", ""])
@@ -684,25 +740,51 @@ proc run*() =
     of Key.Slash:
       gState.filterMode = true
       gState.filterQuery = ""
-    of Key.R:
-      loadDetail(true)
-    of Key.Y:
-      copyReference()
-    of Key.C:
-      copyPlaintext()
-    of Key.N:
-      openSecretForm(createSecret)
-    of Key.E:
-      openSecretForm(editSecret)
-    of Key.D:
-      askDeleteSecret()
-    of Key.S:
-      let vid = currentVaultId()
-      if vid.len == 0:
-        gState.status = "no vault selected"
+    of Key.C, Key.ShiftC:
+      # c = create everywhere: vault here, secret in the item panes.
+      # C = create vault here, op-style item in the item panes.
+      if gState.activePane == vaultPane:
+        openVaultCreateForm()
+      elif key == Key.ShiftC:
+        openForm(createItem, @["Title", "Category", "Field id", "Value"],
+                 @["", "LOGIN", "password", ""])
       else:
-        let r = execGrim(@["vault", "use", vid])
-        setStatus(r)
+        openSecretForm(createSecret)
+    of Key.E:
+      if gState.activePane == vaultPane:
+        openVaultEditForm()
+      else:
+        openSecretForm(editSecret)
+    of Key.D:
+      if gState.activePane == vaultPane:
+        askDeleteVault()
+      else:
+        askDeleteSecret()
+    of Key.R:
+      if gState.activePane == vaultPane:
+        openVaultRotateForm()
+      else:
+        loadDetail(true)
+    of Key.Y:
+      if gState.activePane == vaultPane:
+        gState.status = "copy ref works in ITEMS/DETAIL"
+      else:
+        copyReference()
+    of Key.P:
+      if gState.activePane == vaultPane:
+        gState.status = "copy value works in ITEMS/DETAIL"
+      else:
+        copyPlaintext()
+    of Key.S:
+      if gState.activePane != vaultPane:
+        gState.status = "Tab to VAULTS to set the default vault"
+      else:
+        let vid = currentVaultId()
+        if vid.len == 0:
+          gState.status = "no vault selected"
+        else:
+          let r = execGrim(@["vault", "use", vid])
+          setStatus(r)
     of Key.Colon:
       gState.mode = palette
       gState.bufs = @[""]
