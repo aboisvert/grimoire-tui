@@ -12,14 +12,29 @@ default:
 version:
     @grep -E '^version' grimoire_tui.nimble | head -1 | sed -E 's/.*= *"([^"]+)".*/\1/'
 
-# Build a release binary for this platform into dist/
+# macOS Apple Silicon release binary into dist/
+build-darwin version:
+    mkdir -p dist
+    nim c {{nim_flags}} -o:"dist/grim-ui-{{version}}-darwin-arm64" src/grim_ui.nim
+
+# Native Linux amd64 release binary into dist/ (run on Linux)
+build-linux-native version:
+    mkdir -p dist
+    nim c {{nim_flags}} -o:"dist/grim-ui-{{version}}-linux-amd64" src/grim_ui.nim
+
+# Build a release binary for the current host into dist/
 build:
     #!/usr/bin/env bash
     set -euo pipefail
     v="$(just version)"
-    mkdir -p dist
-    nim c {{nim_flags}} -o:"dist/grim-ui-${v}" src/grim_ui.nim
-    echo "Built dist/grim-ui-${v}"
+    case "$(uname -s)" in
+      Darwin) just build-darwin "$v" ;;
+      Linux) just build-linux-native "$v" ;;
+      *)
+        echo "unsupported platform for just build: $(uname -s)" >&2
+        exit 1
+        ;;
+    esac
 
 # Reproducible Linux amd64 build using grim's Nim toolchain image
 build-linux version:
@@ -121,19 +136,23 @@ preflight version:
     fi
     nim --version | head -1
 
-# Run tests, build, tag, and publish a GitHub release
+# Run tests, build, tag, and publish a GitHub release (macOS only — build-darwin)
 release:
     #!/usr/bin/env bash
     set -euo pipefail
+    if [[ "$(uname -s)" != Darwin ]]; then
+        echo "just release must be run on macOS (build-darwin + docker build-linux)" >&2
+        exit 1
+    fi
     v="$(just version)"
     just check-version
     just preflight "$v"
     nimble test
-    just build
+    just build-darwin "$v"
     just build-linux "$v"
     (
         cd dist
-        shasum -a 256 "grim-ui-${v}" "grim-ui-${v}-linux-amd64" > SHA256SUMS
+        shasum -a 256 "grim-ui-${v}-darwin-arm64" "grim-ui-${v}-linux-amd64" > SHA256SUMS
     )
     prev="$(git describe --tags --abbrev=0 || true)"
     notes="$(mktemp)"
