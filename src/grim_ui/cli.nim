@@ -1,4 +1,4 @@
 ## CLI metadata (version must stay in sync with grimoire_tui.nimble).
 
 const
-  Version* = "0.1.1"
+  Version* = "0.1.2"
