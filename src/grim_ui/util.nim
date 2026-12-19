@@ -26,6 +26,20 @@ proc applyActiveGrimHome*() =
   else:
     delEnv("GRIM_HOME")
 
+proc setMouseReporting*(enabled: bool) =
+  ## Turn SGR mouse reports off while a text field owns the keyboard.
+  ## illwill's POSIX parser consumes ESC [ < but drops the remaining bytes,
+  ## so those bytes would otherwise land in the active input buffer.
+  when defined(posix):
+    if enabled:
+      stdout.write("\e[?1002h\e[?1003h\e[?1006h")
+    else:
+      stdout.write("\e[?1002l\e[?1003l\e[?1006l")
+    flushFile(stdout)
+    if not enabled:
+      # Discard mouse reports already queued before the field opened.
+      discard tcFlush(cint(STDIN_FILENO), TCIFLUSH)
+
 proc parseVaultLocation*(s: string): int =
   ## 1 = HOME / GRIM_HOME, 2 = current directory (./.grimoire).
   case s.strip()

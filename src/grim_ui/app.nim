@@ -11,7 +11,9 @@ var
   gWidth = 0
   gHeight = 0
   gDiscoveryOk = false
+  textEntryActive = false
   sigintRequested = false
+  sgrBuf: seq[int] = @[]
 
 proc ctrlCHook() {.noconv.} =
   sigintRequested = true
@@ -174,11 +176,10 @@ proc cyclePane(backwards: bool) =
     of itemPane: detailPane
     of detailPane: vaultPane
 
-proc handleMouse() =
-  let m = getMouse()
+proc applyMouse(x, y: int, scroll, scrollUp, leftClick: bool) =
   let pr = paneRects(gWidth, gHeight)
-  if m.scroll:
-    let dir = if m.scrollDir == sdUp: -1 else: 1
+  if scroll:
+    let dir = if scrollUp: -1 else: 1
     clearReveal()
     case gState.activePane
     of vaultPane:
@@ -189,27 +190,65 @@ proc handleMouse() =
       gState.selectedItem = stepVisible(gState.selectedItem, dir, visibleItems())
       loadDetail(false)
     return
-  if m.action != mbaPressed or m.button != mbLeft:
+  if not leftClick:
     return
-  if m.y >= pr.vaults.y and m.y <= pr.vaults.y2:
+  if y >= pr.vaults.y and y <= pr.vaults.y2:
     gState.activePane = vaultPane
-    let idx = m.y - pr.vaults.y - 1
+    let idx = y - pr.vaults.y - 1
     let vis = visibleVaults()
     if idx >= 0 and idx < vis.len:
       clearReveal()
       gState.selectedVault = vis[idx]
       gState.selectedItem = -1
       loadItems()
-  elif m.y >= pr.items.y and m.y <= pr.items.y2:
+  elif y >= pr.items.y and y <= pr.items.y2:
     gState.activePane = itemPane
-    let idx = m.y - pr.items.y - 1
+    let idx = y - pr.items.y - 1
     let vis = visibleItems()
     if idx >= 0 and idx < vis.len:
       clearReveal()
       gState.selectedItem = vis[idx]
       loadDetail(false)
-  elif m.y >= pr.detail.y and m.y <= pr.detail.y2:
+  elif y >= pr.detail.y and y <= pr.detail.y2:
     gState.activePane = detailPane
+
+proc handleMouse() =
+  let m = getMouse()
+  applyMouse(m.x, m.y, m.scroll, m.scrollDir == sdUp,
+             m.action == mbaPressed and m.button == mbLeft)
+
+proc consumeSgrMouse(key: Key): bool =
+  ## POSIX illwill swallows ESC [ < but leaves `button;x;yM` in the stream.
+  ## Collect those bytes and turn them into a real mouse action.
+  when defined(posix):
+    var code = -1
+    if key >= Key.Zero and key <= Key.Nine:
+      code = ord(key)
+    elif key == Key.Semicolon:
+      code = ord(';')
+    if code >= 0:
+      sgrBuf.add code
+      if sgrBuf.len > 24:
+        sgrBuf.setLen(0)
+      return true
+    if (key == Key.M or key == Key.ShiftM) and sgrBuf.len > 0:
+      var raw = ""
+      for c in sgrBuf:
+        raw.add char(c)
+      sgrBuf.setLen(0)
+      let parts = raw.split(';')
+      if parts.len >= 3:
+        let bits = parseInt(parts[0])
+        let x = parseInt(parts[1]) - 1
+        let y = parseInt(parts[2]) - 1
+        let scroll = (bits and 64) != 0
+        let scrollUp = (bits and 1) == 0
+        let leftClick = (bits and 3) == 0 and (bits and 32) == 0
+        applyMouse(x, y, scroll, scrollUp, key == Key.ShiftM and leftClick)
+      return true
+    if sgrBuf.len > 0:
+      sgrBuf.setLen(0)
+  false
 
 proc copyReference() =
   var refText = ""
@@ -609,6 +648,10 @@ proc run*() =
   while true:
     if sigintRequested:
       cleanExit()
+    let inTextEntry = gState.mode in {form, palette, confirm} or gState.filterMode
+    if inTextEntry != textEntryActive:
+      setMouseReporting(not inTextEntry)
+      textEntryActive = inTextEntry
     if gState.reveal and epochTime() >= gState.revealUntil:
       clearReveal()
     let sz = termSize()
@@ -619,6 +662,10 @@ proc run*() =
     renderCurrent()
 
     let key = getKeyWithTimeout(60)
+
+    when defined(posix):
+      if not textEntryActive and consumeSgrMouse(key):
+        continue
 
     if gState.mode == help:
       case key

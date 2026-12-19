@@ -92,7 +92,8 @@ quoting support yet). `read` will not display or copy plaintext unless a reveal
 is active.
 
 Mouse: click a pane to select it and an item to open it; scroll moves the
-active list.
+active list. Mouse reporting is suspended while a text field is open so pointer
+movement cannot insert escape-sequence fragments into the field.
 
 ## Security model
 
