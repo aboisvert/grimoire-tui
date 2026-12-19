@@ -1,4 +1,4 @@
-import std/[unittest, os]
+import std/[unittest, os, json]
 import grim_ui/[grimclient, model, util]
 
 const FakeGrim = currentSourcePath().parentDir() / "fakegrim.sh"
@@ -13,6 +13,9 @@ test "argv passthrough and successful JSON discovery":
   check r.ok
   check r.code == 0
   check parseVaultList(node) == @["a", "b"]
+
+test "an empty vault list yields no vaults (first-run case)":
+  check parseVaultList(parseJson("[]")).len == 0
 
 test "vault get metadata shape":
   let (r, node) = execJson(@["vault", "get", "a", "--format", "json"])

@@ -79,6 +79,10 @@ Palette commands: `help`, `quit`, `filter`, `reveal`, `copy [value]`,
 `vault create|edit|delete|rotate`, `service account`, `run <command>`,
 `read <ref>`, `inject -i <file> -o <file>`, `account`.
 
+On first run, if grim reports no vaults, grim-ui opens the vault-create form
+immediately. Cancelling it leaves a hint in the status bar; press `c` in the
+VAULTS pane to create one later.
+
 `vault create` also asks for a **Location**: leave blank or enter `1` for grim's
 normal resolution (`GRIM_HOME`, else nearest `.grimoire`, else `~/.grimoire`);
 enter `2` to create `./.grimoire` in the current directory and switch grim-ui to

@@ -10,6 +10,7 @@ var
   gTb: TerminalBuffer
   gWidth = 0
   gHeight = 0
+  gDiscoveryOk = false
   sigintRequested = false
 
 proc ctrlCHook() {.noconv.} =
@@ -112,6 +113,7 @@ proc loadItems() =
 proc loadVaults() =
   gState.defaultVault = defaultVault()
   let (r, node) = execJson(@["vault", "list", "--format", "json"])
+  gDiscoveryOk = r.ok
   if not r.ok:
     setStatus(r)
     return
@@ -600,6 +602,9 @@ proc run*() =
                        mode: browse, action: none, field: 0,
                        bufs: @[""], labels: @[])
   loadVaults()
+  if gDiscoveryOk and gState.vaults.len == 0:
+    openVaultCreateForm()
+    gState.status = "no vaults yet — create the first one"
 
   while true:
     if sigintRequested:
@@ -644,6 +649,8 @@ proc run*() =
         gState.mode = browse
         for i in 0 ..< gState.bufs.len:
           gState.bufs[i] = ""
+        if gState.vaults.len == 0:
+          gState.status = "no vaults — press c in VAULTS to create one"
       of Key.Tab:
         if gState.bufs.len > 0:
           gState.field = (gState.field + 1) mod gState.bufs.len
