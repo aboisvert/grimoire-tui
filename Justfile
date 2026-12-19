@@ -54,32 +54,71 @@ build-linux version:
 test:
     nimble test
 
-# Version checks (single source: the nimble file)
+# Print the version embedded in each source file (one per line, with a label)
 version-sources:
-    @just version
+    #!/usr/bin/env bash
+    set -euo pipefail
+    nimble_v="$(grep -E '^version' grimoire_tui.nimble | head -1 | sed -E 's/.*= *"([^"]+)".*/\1/')"
+    cli_v="$(grep -E 'Version\* = ' src/grim_ui/cli.nim | head -1 | sed -E 's/.*Version\* = *"([^"]+)".*/\1/')"
+    printf 'grimoire_tui.nimble\t%s\n' "$nimble_v"
+    printf 'src/grim_ui/cli.nim\t%s\n' "$cli_v"
 
+# Fail unless every source reports the same version
 check-version:
-    @echo "version: $(just version)"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    v="$(just version)"
+    echo "checking version strings against grimoire_tui.nimble: ${v}"
+    bad=0
+    while IFS=$'\t' read -r file got; do
+        if [[ "$got" != "$v" ]]; then
+            echo "version mismatch in ${file}: expected ${v}, found ${got}" >&2
+            bad=1
+        fi
+    done < <(just version-sources)
+    if [[ "$bad" -ne 0 ]]; then
+        echo "version strings are out of sync" >&2
+        exit 1
+    fi
+    echo "all version strings agree on ${v}"
 
-# Bump the patch version in the nimble file
+# Update version strings for the next development cycle.
 bump-version to:
     #!/usr/bin/env bash
     set -euo pipefail
     from="$(just version)"
     to="{{to}}"
-    if [[ "$from" == "$to" ]]; then exit 0; fi
-    tmp="$(mktemp)"
-    sed "s/version       = \"${from}\"/version       = \"${to}\"/" grimoire_tui.nimble > "$tmp"
-    mv "$tmp" grimoire_tui.nimble
-    echo "bumped version to ${to}"
+    if [[ "$from" == "$to" ]]; then
+        exit 0
+    fi
+    just check-version
+    replace_in_file() {
+        local file="$1" pattern="$2" replacement="$3"
+        local tmp
+        tmp="$(mktemp)"
+        cp "$file" "$tmp"
+        sed "s/${pattern}/${replacement}/g" "$tmp" > "${tmp}.out"
+        mv "${tmp}.out" "$file"
+        rm -f "$tmp"
+    }
+    replace_in_file grimoire_tui.nimble "version       = \"${from}\"" "version       = \"${to}\""
+    replace_in_file src/grim_ui/cli.nim "Version\\* = \"${from}\"" "Version* = \"${to}\""
+    echo "bumped version ${from} -> ${to}"
+    just check-version
 
 preflight version:
     #!/usr/bin/env bash
     set -euo pipefail
+    v="{{version}}"
+    just check-version
     command -v nim >/dev/null || { echo "nim not found"; exit 1; }
     command -v atlas >/dev/null || { echo "atlas not found"; exit 1; }
     command -v docker >/dev/null || { echo "docker not found"; exit 1; }
     command -v gh >/dev/null || { echo "gh not found"; exit 1; }
+    if [[ -z "$v" ]]; then
+        echo "empty version from grimoire_tui.nimble"
+        exit 1
+    fi
     nim --version | head -1
 
 # Run tests, build, tag, and publish a GitHub release
@@ -87,6 +126,7 @@ release:
     #!/usr/bin/env bash
     set -euo pipefail
     v="$(just version)"
+    just check-version
     just preflight "$v"
     nimble test
     just build "$v"

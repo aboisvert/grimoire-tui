@@ -20,3 +20,4 @@ task test, "Run tests":
   exec "nim c -r --hints:off --path:src tests/treferences.nim"
   exec "nim c -r --hints:off --path:src tests/tvaultlocation.nim"
   exec "nim c -r --hints:off --path:src tests/trecipients.nim"
+  exec "nim c -r --hints:off --path:src tests/tversion.nim"

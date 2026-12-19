@@ -30,9 +30,14 @@ Build and run:
 
 ```bash
 nimble build               # emits ./grim-ui (namedBin maps grim_ui -> grim-ui)
+grim-ui --version          # prints grim-ui and the version (also -v, version)
 GRIM_BIN=/path/to/grim ./grim-ui
 just build                 # optional release build into dist/ via the Justfile
 ```
+
+Release versioning mirrors [grim](../grimoire): `grimoire_tui.nimble` and
+`src/grim_ui/cli.nim` stay in sync (`just check-version`; `just bump-version
+X.Y.Z` updates both).
 
 ## Keys
 
