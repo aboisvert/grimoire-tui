@@ -1,6 +1,6 @@
 # Package
 
-version       = "0.1.1"
+version       = "0.1.2"
 author        = "Alex Boisvert"
 description   = "Full-screen TUI for grim (grim-ui)"
 license       = "MIT"
